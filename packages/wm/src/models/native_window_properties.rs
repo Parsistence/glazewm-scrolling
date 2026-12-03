@@ -1,4 +1,4 @@
-use wm_platform::{NativeWindow, Rect};
+use wm_platform::{NativeWindow, Rect, WindowId};
 #[cfg(target_os = "windows")]
 use wm_platform::{NativeWindowWindowsExt, RectDelta};
 
@@ -12,6 +12,13 @@ pub struct NativeWindowProperties {
   pub is_minimized: bool,
   pub is_maximized: bool,
   pub is_resizable: bool,
+
+  /// IDs of the window's owner, the owner's owner, and so on.
+  ///
+  /// # Platform-specific
+  ///
+  /// - **macOS**: Always empty, since windows don't have owners.
+  pub owner_ids: Vec<WindowId>,
   #[cfg(target_os = "windows")]
   pub shadow_borders: RectDelta,
 }
@@ -29,6 +36,10 @@ impl TryFrom<&NativeWindow> for NativeWindowProperties {
       is_minimized: native_window.is_minimized()?,
       is_maximized: native_window.is_maximized()?,
       is_resizable: native_window.is_resizable()?,
+      #[cfg(target_os = "windows")]
+      owner_ids: native_window.owner_window_ids(),
+      #[cfg(target_os = "macos")]
+      owner_ids: Vec::new(),
       #[cfg(target_os = "windows")]
       shadow_borders: native_window.shadow_borders()?,
     })

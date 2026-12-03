@@ -9,7 +9,9 @@ use wm_common::{
   FloatingStateConfig, GapsConfig, ScrollingConfig, TilingDirection,
   WindowState, WorkspaceConfig, WorkspaceLayout,
 };
-use wm_platform::{Dispatcher, Display, NativeWindow, Rect, RectDelta};
+use wm_platform::{
+  Dispatcher, Display, NativeWindow, Rect, RectDelta, WindowId,
+};
 
 use crate::{
   commands::container::attach_container,
@@ -120,6 +122,7 @@ impl NativeWindowProperties {
     #[builder(default = false)] is_minimized: bool,
     #[builder(default = false)] is_maximized: bool,
     #[builder(default = true)] is_resizable: bool,
+    #[builder(default = vec![])] owner_ids: Vec<WindowId>,
   ) -> Self {
     Self {
       title,
@@ -128,6 +131,7 @@ impl NativeWindowProperties {
       is_minimized,
       is_maximized,
       is_resizable,
+      owner_ids,
       #[cfg(target_os = "windows")]
       class_name: String::new(),
       #[cfg(target_os = "windows")]
@@ -146,8 +150,10 @@ impl NonTilingWindow {
     #[builder(default = WindowState::Floating(FloatingStateConfig::default()))]
     state: WindowState,
     #[builder(default = NativeWindow::mock())] native: NativeWindow,
+    #[builder(default = vec![])] owner_ids: Vec<WindowId>,
   ) -> Self {
     let properties = NativeWindowProperties::mock()
+      .owner_ids(owner_ids)
       .title(title)
       .process_name(process_name)
       .frame(floating_placement.clone())

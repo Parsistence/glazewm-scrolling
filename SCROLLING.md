@@ -41,6 +41,7 @@ Switching a workspace between layouts keeps its windows and their order.
 - **Moving columns.** `move --direction left|right` swaps the whole focused column with its neighbour.
 - **Widths.** `cycle-column-width` steps the focused column through `column_width_presets`. `resize --width` and `size --width` work on whole columns, relative to the workspace width.
 - **Off-screen columns** are hidden from the screen but stay in the taskbar. Focusing one (for example from the taskbar) scrolls to it. If GlazeWM Scrolling exits or crashes, all windows are restored.
+- **Dialogs.** Windows that belong to another window (for example an app's settings window) open floating instead of in their own column. They're hidden while their app's column is off-screen, and focusing one scrolls to that column. Windows enforces the former, so tiling a dialog is not recommended. In workspaces with the `tiling` layout, they're tiled as in upstream GlazeWM.
 - **Peeking columns.** A column partly outside the screen is shown according to `peek_mode`:
   - `auto` (default): the real window extends past the screen edge. At an edge shared with another monitor, a live preview of the visible part is shown instead, so the window doesn't spill onto the other monitor. Clicking a preview focuses its window.
   - `preview`: live previews at every screen edge.

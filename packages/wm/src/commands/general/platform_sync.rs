@@ -383,6 +383,83 @@ fn window_peek(
   }
 }
 
+/// Whether a window of a displayed workspace is hidden because of the
+/// workspace's strip.
+///
+/// This is the case for tiling windows that aren't shown in the viewport
+/// (see `window_peek`) or whose strip is animating. While the strip
+/// animates, its windows are hidden at their final positions and shown as
+/// previews instead.
+///
+/// It's also the case for windows owned by such a tiling window (e.g.
+/// dialogs), since the OS cloaks owned windows along with their owner.
+fn is_scrolled_out(
+  window: &WindowContainer,
+  workspace: &Workspace,
+  state: &WmState,
+) -> anyhow::Result<bool> {
+  let is_animating = state.scroll_animations.is_animating(workspace.id());
+
+  let tiling_windows = window
+    .is_tiling_window()
+    .then(|| window.clone())
+    .into_iter()
+    .chain(workspace.tiling_owners_of(window));
+
+  for tiling_window in tiling_windows {
+    if is_animating
+      || window_peek(&tiling_window, workspace, state)?
+        != PeekDecision::Shown
+    {
+      return Ok(true);
+    }
+  }
+
+  Ok(false)
+}
+
+/// Finds windows owned by tiling windows (e.g. dialogs) whose display
+/// state no longer matches whether they're scrolled out.
+///
+/// These need to be redrawn along with their owners. Otherwise, the OS
+/// cloaking a dialog would be mistaken for the dialog being closed.
+///
+/// Returns only windows that aren't in `windows_to_redraw` already.
+fn outdated_dialogs(
+  windows_to_redraw: &[WindowContainer],
+  state: &WmState,
+) -> anyhow::Result<Vec<WindowContainer>> {
+  let mut dialogs = Vec::new();
+
+  let displayed_scrolling_workspaces =
+    state.workspaces().into_iter().filter(|workspace| {
+      workspace.is_scrolling() && workspace.is_displayed()
+    });
+
+  for workspace in displayed_scrolling_workspaces {
+    let owned_windows = workspace
+      .descendants()
+      .filter_map(|descendant| descendant.as_window_container().ok())
+      .filter(|window| {
+        !windows_to_redraw.contains(window)
+          && !workspace.tiling_owners_of(window).is_empty()
+      });
+
+    for window in owned_windows {
+      let is_hidden = matches!(
+        window.display_state(),
+        DisplayState::Hidden | DisplayState::Hiding
+      );
+
+      if is_hidden != is_scrolled_out(&window, &workspace, state)? {
+        dialogs.push(window);
+      }
+    }
+  }
+
+  Ok(dialogs)
+}
+
 /// Gets the rect to position a window's outer frame at, including its
 /// border delta.
 fn window_frame_rect(window: &WindowContainer) -> anyhow::Result<Rect> {
@@ -530,7 +607,10 @@ fn redraw_containers(
   state: &mut WmState,
   config: &UserConfig,
 ) -> anyhow::Result<()> {
-  let windows_to_redraw = state.windows_to_redraw();
+  let mut windows_to_redraw = state.windows_to_redraw();
+  let outdated_dialogs = outdated_dialogs(&windows_to_redraw, state)?;
+  windows_to_redraw.extend(outdated_dialogs);
+
   let windows_to_bring_to_front =
     windows_to_bring_to_front(focused_container, state)?;
 
@@ -647,13 +727,8 @@ fn redraw_containers(
     let is_parked = workspace.is_displayed()
       && window_peek(window, &workspace, state)? != PeekDecision::Shown;
 
-    // While the strip animates, its windows are hidden at their final
-    // positions and shown as previews instead.
-    let is_animating = window.is_tiling_window()
-      && state.scroll_animations.is_animating(workspace.id());
-
-    let is_scrolled_out =
-      is_parked || (workspace.is_displayed() && is_animating);
+    let is_scrolled_out = workspace.is_displayed()
+      && is_scrolled_out(window, &workspace, state)?;
 
     // Transition display state depending on whether window will be
     // shown or hidden.
@@ -678,13 +753,11 @@ fn redraw_containers(
     );
 
     tracing::debug!(
-      "Redrawing window {}: visible={}, scrolled_out={}, parked={}, \
-       animating={}.",
+      "Redrawing window {}: visible={}, scrolled_out={}, parked={}.",
       window.native().id().0,
       is_visible,
       is_scrolled_out,
       is_parked,
-      is_animating,
     );
 
     if let Err(err) = reposition_window(

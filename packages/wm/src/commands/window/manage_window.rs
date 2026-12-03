@@ -168,8 +168,13 @@ fn create_window(
     .context("No nearest workspace.")?;
 
   let gaps_config = config.value.gaps.clone();
-  let window_state =
-    window_state_to_create(&native_properties, &nearest_monitor, config)?;
+  let window_state = window_state_to_create(
+    &native_properties,
+    &nearest_monitor,
+    target_parent.as_ref(),
+    state,
+    config,
+  )?;
 
   // Attach the new window as the first child of the target parent (if
   // provided), otherwise, add as a sibling of the focused container.
@@ -267,6 +272,8 @@ fn create_window(
 fn window_state_to_create(
   native_properties: &NativeWindowProperties,
   nearest_monitor: &Monitor,
+  target_parent: Option<&Container>,
+  state: &WmState,
   config: &UserConfig,
 ) -> anyhow::Result<WindowState> {
   if native_properties.is_minimized {
@@ -300,14 +307,40 @@ fn window_state_to_create(
     ));
   }
 
-  // Initialize windows that can't be resized as floating.
-  if !native_properties.is_resizable {
+  // Initialize windows that can't be resized as floating, as well as
+  // dialogs in scrolling workspaces.
+  if !native_properties.is_resizable
+    || is_scrolling_dialog(native_properties, target_parent, state)
+  {
     return Ok(WindowState::Floating(
       config.value.window_behavior.state_defaults.floating.clone(),
     ));
   }
 
   Ok(WindowState::default_from_config(&config.value))
+}
+
+/// Whether a new window is a dialog (i.e. it's owned by another managed
+/// window) that will be added to a scrolling workspace.
+///
+/// Dialogs shouldn't get their own column. The OS hides them whenever
+/// their owner's column is scrolled out of view, so a dialog's column
+/// could be in view without the dialog being visible.
+fn is_scrolling_dialog(
+  native_properties: &NativeWindowProperties,
+  target_parent: Option<&Container>,
+  state: &WmState,
+) -> bool {
+  let is_scrolling = target_parent
+    .cloned()
+    .or_else(|| state.focused_container())
+    .and_then(|container| container.workspace())
+    .is_some_and(|workspace| workspace.is_scrolling());
+
+  is_scrolling
+    && state.windows().iter().any(|window| {
+      native_properties.owner_ids.contains(&window.native().id())
+    })
 }
 
 /// Gets where to insert a new window in the container tree.
@@ -353,4 +386,71 @@ fn insertion_target(
     focused_workspace.clone().into(),
     focused_workspace.child_count(),
   ))
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+  use wm_common::WorkspaceLayout;
+  use wm_platform::{NativeWindow, NativeWindowWindowsExt};
+
+  use super::is_scrolling_dialog;
+  use crate::{
+    models::{Monitor, NativeWindowProperties, TilingWindow, Workspace},
+    wm_state::WmState,
+  };
+
+  /// Creates a state with a single managed window (with handle 1).
+  fn state_with_window(layout: WorkspaceLayout) -> WmState {
+    let window = TilingWindow::mock()
+      .native(NativeWindow::from_handle(1))
+      .call();
+
+    let workspace = Workspace::mock()
+      .layout(layout)
+      .tiling_containers(vec![window.into()])
+      .call();
+
+    WmState::mock(vec![Monitor::mock().workspaces(vec![workspace]).call()])
+  }
+
+  fn properties_with_owner(handle: isize) -> NativeWindowProperties {
+    NativeWindowProperties::mock()
+      .owner_ids(vec![NativeWindow::from_handle(handle).id()])
+      .call()
+  }
+
+  #[test]
+  fn windows_owned_by_managed_windows_are_scrolling_dialogs() {
+    let state = state_with_window(WorkspaceLayout::Scrolling);
+
+    assert!(is_scrolling_dialog(&properties_with_owner(1), None, &state));
+  }
+
+  #[test]
+  fn windows_without_managed_owner_are_not_dialogs() {
+    let state = state_with_window(WorkspaceLayout::Scrolling);
+
+    // Some apps have an invisible window that owns their main window.
+    assert!(!is_scrolling_dialog(
+      &properties_with_owner(2),
+      None,
+      &state
+    ));
+    assert!(!is_scrolling_dialog(
+      &NativeWindowProperties::mock().call(),
+      None,
+      &state
+    ));
+  }
+
+  #[test]
+  fn tiling_workspaces_do_not_have_scrolling_dialogs() {
+    let state = state_with_window(WorkspaceLayout::Tiling);
+
+    assert!(!is_scrolling_dialog(
+      &properties_with_owner(1),
+      None,
+      &state
+    ));
+  }
 }

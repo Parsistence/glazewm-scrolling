@@ -8,8 +8,8 @@ use anyhow::Context;
 use uuid::Uuid;
 use wm_common::{
   ColumnDto, ContainerDto, GapsConfig, PeekMode, ScrollingConfig,
-  ScrollingStateDto, TilingDirection, WorkspaceConfig, WorkspaceDto,
-  WorkspaceLayout,
+  ScrollingStateDto, TilingDirection, WindowState, WorkspaceConfig,
+  WorkspaceDto, WorkspaceLayout,
 };
 use wm_platform::{LengthUnit, LengthValue, Rect, RectDelta};
 
@@ -312,10 +312,50 @@ impl Workspace {
   }
 
   /// Gets the most recently focused column.
+  ///
+  /// Focusing a non-tiling window that's owned by a tiling window (e.g. a
+  /// dialog) counts as focusing the owner's column. The dialog is only
+  /// visible while its owner is, so the owner has to be kept in view.
   pub fn focused_column(&self) -> Option<TilingContainer> {
-    self
-      .child_focus_order()
-      .find_map(|child| child.as_tiling_container().ok())
+    self.child_focus_order().find_map(|child| {
+      if let Ok(column) = child.as_tiling_container() {
+        return Some(column);
+      }
+
+      let window = child
+        .as_window_container()
+        .ok()
+        .filter(|window| window.state() != WindowState::Minimized)?;
+
+      self
+        .tiling_owners_of(&window)
+        .first()
+        .and_then(|owner| self.column_of(&owner.clone().into()))
+    })
+  }
+
+  /// Gets the tiling windows in this workspace that directly or indirectly
+  /// own the given window.
+  ///
+  /// Returns windows ordered from the nearest owner to the root owner.
+  pub fn tiling_owners_of(
+    &self,
+    window: &WindowContainer,
+  ) -> Vec<WindowContainer> {
+    window
+      .native_properties()
+      .owner_ids
+      .iter()
+      .filter_map(|owner_id| {
+        self
+          .descendants()
+          .filter_map(|descendant| descendant.as_window_container().ok())
+          .find(|candidate| {
+            candidate.is_tiling_window()
+              && candidate.native().id() == *owner_id
+          })
+      })
+      .collect()
   }
 
   /// Gets how much of the given column is within the viewport.
@@ -615,7 +655,11 @@ impl std::fmt::Display for Workspace {
 #[cfg(test)]
 mod tests {
   use wm_common::{ActiveDrag, TilingDirection, WorkspaceLayout};
+  #[cfg(target_os = "windows")]
+  use wm_common::{FloatingStateConfig, WindowState};
   use wm_platform::Rect;
+  #[cfg(target_os = "windows")]
+  use wm_platform::{NativeWindow, NativeWindowWindowsExt};
 
   use crate::{
     commands::container::{
@@ -745,6 +789,74 @@ mod tests {
     assert_eq!(
       workspace.focused_column().map(|column| column.id()),
       Some(second_column.id())
+    );
+  }
+
+  /// Creates a scrolling workspace with 3 half-width columns, and a
+  /// non-tiling dialog (in the given state) that's indirectly owned by the
+  /// window in the first column.
+  #[cfg(target_os = "windows")]
+  fn workspace_with_dialog(
+    dialog_state: WindowState,
+  ) -> (Workspace, NonTilingWindow) {
+    let owner = NativeWindow::from_handle(1);
+    let dialog = NonTilingWindow::mock()
+      .native(NativeWindow::from_handle(3))
+      .state(dialog_state)
+      .owner_ids(vec![NativeWindow::from_handle(2).id(), owner.id()])
+      .call();
+
+    let workspace = Workspace::mock()
+      .layout(WorkspaceLayout::Scrolling)
+      .tiling_containers(vec![
+        TilingWindow::mock().native(owner).call().into(),
+        window(),
+        window(),
+      ])
+      .non_tiling_windows(vec![dialog.clone()])
+      .call();
+    Monitor::mock().workspaces(vec![workspace.clone()]).call();
+
+    let last_column = workspace.tiling_children().nth(2).unwrap();
+    set_focused_descendant(&last_column.into(), None);
+    workspace.update_scroll_offset(RevealMode::Minimal).unwrap();
+
+    (workspace, dialog)
+  }
+
+  #[cfg(target_os = "windows")]
+  #[test]
+  fn focusing_dialog_reveals_column_of_its_owner() {
+    let (workspace, dialog) = workspace_with_dialog(
+      WindowState::Floating(FloatingStateConfig::default()),
+    );
+    let owner_column = workspace.tiling_children().next().unwrap();
+    assert_eq!(
+      workspace.column_visibility(&owner_column).unwrap(),
+      Some(ColumnVisibility::Hidden)
+    );
+
+    set_focused_descendant(&dialog.into(), None);
+    workspace.update_scroll_offset(RevealMode::Minimal).unwrap();
+
+    assert_eq!(
+      workspace.column_visibility(&owner_column).unwrap(),
+      Some(ColumnVisibility::Full)
+    );
+  }
+
+  #[cfg(target_os = "windows")]
+  #[test]
+  fn minimized_dialog_does_not_reveal_column_of_its_owner() {
+    let (workspace, dialog) =
+      workspace_with_dialog(WindowState::Minimized);
+    let last_column = workspace.tiling_children().nth(2).unwrap();
+
+    set_focused_descendant(&dialog.into(), None);
+
+    assert_eq!(
+      workspace.focused_column().map(|column| column.id()),
+      Some(last_column.id())
     );
   }
 

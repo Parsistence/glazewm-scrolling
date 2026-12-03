@@ -185,6 +185,18 @@ pub trait NativeWindowWindowsExt {
   /// This method is only available on Windows.
   fn has_owner_window(&self) -> bool;
 
+  /// Gets the IDs of the window's owner, the owner's owner, and so on.
+  ///
+  /// Cloaking a window also cloaks all windows that it directly or
+  /// indirectly owns. These can't be uncloaked until their owners are.
+  ///
+  /// Returns IDs ordered from the nearest owner to the root owner.
+  ///
+  /// # Platform-specific
+  ///
+  /// This method is only available on Windows.
+  fn owner_window_ids(&self) -> Vec<WindowId>;
+
   /// Whether the window has the given window style flag(s) set.
   ///
   /// # Platform-specific
@@ -356,6 +368,10 @@ impl NativeWindowWindowsExt for NativeWindow {
 
   fn has_owner_window(&self) -> bool {
     self.inner.has_owner_window()
+  }
+
+  fn owner_window_ids(&self) -> Vec<WindowId> {
+    self.inner.owner_window_ids()
   }
 
   fn has_window_style(&self, style: WINDOW_STYLE) -> bool {

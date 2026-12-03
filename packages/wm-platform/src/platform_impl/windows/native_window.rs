@@ -364,7 +364,22 @@ impl NativeWindow {
 
   /// Implements [`NativeWindowWindowsExt::has_owner_window`].
   pub(crate) fn has_owner_window(&self) -> bool {
-    unsafe { GetWindow(self.hwnd(), GW_OWNER) }.0 != 0
+    self.owner_window().is_some()
+  }
+
+  /// Implements [`NativeWindowWindowsExt::owner_window_ids`].
+  pub(crate) fn owner_window_ids(&self) -> Vec<WindowId> {
+    std::iter::successors(self.owner_window(), Self::owner_window)
+      .map(|owner| owner.id())
+      .collect()
+  }
+
+  /// Gets the window's direct owner, if it has one.
+  fn owner_window(&self) -> Option<Self> {
+    // SAFETY: `GetWindow` accepts any handle, and returns a null handle if
+    // the window is invalid or has no owner.
+    let owner = unsafe { GetWindow(self.hwnd(), GW_OWNER) };
+    (owner.0 != 0).then(|| Self::new(owner.0))
   }
 
   /// Implements [`NativeWindowWindowsExt::has_window_style`].
