@@ -9,11 +9,19 @@ use crate::{
   wm_state::WmState,
 };
 
+/// Focuses the nearest container in the given direction.
+///
+/// Dialogs in scrolling workspaces are treated as part of their owner's
+/// column, so focus moves from there. Other floating windows only move
+/// focus between each other.
 pub fn focus_in_direction(
   origin_container: &Container,
   direction: &Direction,
   state: &mut WmState,
 ) -> anyhow::Result<()> {
+  let dialog_owner = scrolling_dialog_owner(origin_container);
+  let origin_container = dialog_owner.as_ref().unwrap_or(origin_container);
+
   let focus_target = match origin_container {
     Container::TilingWindow(_) => {
       // If a suitable focus target isn't found in the current workspace,
@@ -47,6 +55,26 @@ pub fn focus_in_direction(
   }
 
   Ok(())
+}
+
+/// Gets the tiling window that owns the given container, if the container
+/// is a floating dialog in a scrolling workspace.
+///
+/// Moving focus between floating windows instead would trap focus in modal
+/// dialogs. Their app's other windows are disabled, and immediately hand
+/// focus back to the dialog.
+fn scrolling_dialog_owner(container: &Container) -> Option<Container> {
+  let window = container
+    .as_window_container()
+    .ok()
+    .filter(|window| matches!(window.state(), WindowState::Floating(_)))?;
+
+  container
+    .scrolling_workspace()?
+    .tiling_owners_of(&window)
+    .into_iter()
+    .next()
+    .map(Into::into)
 }
 
 fn floating_focus_target(
@@ -165,4 +193,79 @@ fn workspace_focus_target(
     .or(target_workspace.map(Into::into));
 
   Ok(focus_target)
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+  use uuid::Uuid;
+  use wm_common::WorkspaceLayout;
+  use wm_platform::{Direction, NativeWindow, NativeWindowWindowsExt};
+
+  use super::focus_in_direction;
+  use crate::{
+    commands::container::set_focused_descendant,
+    models::{Monitor, NonTilingWindow, TilingWindow, Workspace},
+    traits::CommonGetters,
+    wm_state::WmState,
+  };
+
+  /// Creates a state with a scrolling workspace of 3 columns, where the
+  /// middle window owns a dialog, which in turn owns a nested dialog.
+  fn setup() -> (WmState, Vec<TilingWindow>, NonTilingWindow) {
+    let [owner_id, dialog_id] =
+      [2, 4].map(|handle| NativeWindow::from_handle(handle).id());
+
+    let windows = (1..=3)
+      .map(|handle| {
+        TilingWindow::mock()
+          .native(NativeWindow::from_handle(handle))
+          .call()
+      })
+      .collect::<Vec<_>>();
+
+    let dialog = NonTilingWindow::mock()
+      .native(NativeWindow::from_handle(4))
+      .owner_ids(vec![owner_id])
+      .call();
+
+    let nested_dialog = NonTilingWindow::mock()
+      .native(NativeWindow::from_handle(5))
+      .owner_ids(vec![dialog_id, owner_id])
+      .call();
+
+    let workspace = Workspace::mock()
+      .layout(WorkspaceLayout::Scrolling)
+      .tiling_containers(windows.iter().cloned().map(Into::into).collect())
+      .non_tiling_windows(vec![dialog, nested_dialog.clone()])
+      .call();
+
+    let monitor = Monitor::mock().workspaces(vec![workspace]).call();
+    (WmState::mock(vec![monitor]), windows, nested_dialog)
+  }
+
+  /// Gets the ID of the container that's focused after moving focus from
+  /// the given dialog.
+  fn focused_after(
+    state: &mut WmState,
+    dialog: &NonTilingWindow,
+    direction: &Direction,
+  ) -> Option<Uuid> {
+    set_focused_descendant(&dialog.clone().into(), None);
+    focus_in_direction(&dialog.clone().into(), direction, state).unwrap();
+    state.focused_container().map(|container| container.id())
+  }
+
+  #[test]
+  fn focus_moves_from_dialog_to_columns_next_to_its_owner() {
+    let (mut state, windows, dialog) = setup();
+
+    assert_eq!(
+      focused_after(&mut state, &dialog, &Direction::Left),
+      Some(windows[0].id())
+    );
+    assert_eq!(
+      focused_after(&mut state, &dialog, &Direction::Right),
+      Some(windows[2].id())
+    );
+  }
 }
