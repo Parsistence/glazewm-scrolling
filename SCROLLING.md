@@ -90,6 +90,7 @@ Percentages are relative to the workspace width (the monitor width minus outer g
 | `focus --column first\|last` | `alt+home` / `alt+end` | Focus the first/last column. |
 | `move --column first\|last` | `alt+shift+home` / `alt+shift+end` | Move the focused column to the start/end of the strip. |
 | `scroll --direction left\|right` | | Focus the adjacent column without leaving the workspace or moving the cursor. Meant for bars (mouse wheel). |
+| `shell-exec [--elevated] [--hide-window] <program>` | | Launch a program. Unlike in upstream GlazeWM, it runs without administrator rights even if GlazeWM Scrolling runs as administrator. `--elevated` launches it as administrator (Windows-only), with a UAC prompt if GlazeWM Scrolling isn't. Flags go before the program. |
 
 Commands can also be run from the CLI, e.g. `glazewm-scrolling command toggle-layout`.
 

@@ -238,9 +238,16 @@ pub enum InvokeCommand {
     visibility: TitleBarVisibility,
   },
   SetTransparency(SetTransparencyCommand),
+  /// Launches a program, without administrator rights by default.
   ShellExec {
+    /// Hides the window of the launched program.
     #[clap(long, action)]
     hide_window: bool,
+
+    /// Launches the program with administrator rights (Windows-only).
+    /// Shows a UAC prompt if the WM isn't running as administrator.
+    #[clap(long, action)]
+    elevated: bool,
 
     #[clap(required = true, trailing_var_arg = true)]
     command: Vec<String>,
@@ -505,4 +512,51 @@ pub struct InvokeUpdateWorkspaceConfig {
 
   #[clap(long)]
   pub keep_alive: Option<bool>,
+}
+
+#[cfg(test)]
+mod tests {
+  use clap::Parser;
+
+  use super::InvokeCommand;
+
+  /// Parses a `shell-exec` command.
+  ///
+  /// Returns a tuple of (hide window, elevated, command).
+  fn parse_shell_exec(command: &str) -> (bool, bool, String) {
+    let args = std::iter::once("").chain(command.split_whitespace());
+
+    match InvokeCommand::try_parse_from(args) {
+      Ok(InvokeCommand::ShellExec {
+        hide_window,
+        elevated,
+        command,
+      }) => (hide_window, elevated, command.join(" ")),
+      result => panic!("Unexpected parse result: {result:?}"),
+    }
+  }
+
+  #[test]
+  fn shell_exec_is_unelevated_by_default() {
+    assert_eq!(
+      parse_shell_exec("shell-exec wt -d C:/"),
+      (false, false, "wt -d C:/".to_string())
+    );
+  }
+
+  #[test]
+  fn shell_exec_parses_flags_before_program() {
+    assert_eq!(
+      parse_shell_exec("shell-exec --elevated --hide-window wt"),
+      (true, true, "wt".to_string())
+    );
+  }
+
+  #[test]
+  fn shell_exec_passes_flags_after_program_to_program() {
+    assert_eq!(
+      parse_shell_exec("shell-exec app --elevated"),
+      (false, false, "app --elevated".to_string())
+    );
+  }
 }

@@ -9,13 +9,29 @@ use wm_platform::DispatcherExtWindows;
 
 use crate::wm_state::WmState;
 
+/// Launches a program from a command string.
+///
+/// Programs are launched without administrator rights unless `elevated` is
+/// `true`, regardless of whether the WM is running as administrator.
+///
+/// # Platform-specific
+///
+/// - **macOS**: Returns an error if `elevated` is `true`.
 pub fn shell_exec(
   command: &str,
   // LINT: `hide_window` is only used on Windows.
   #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
   hide_window: bool,
+  elevated: bool,
   state: &WmState,
 ) -> anyhow::Result<()> {
+  if cfg!(target_os = "macos") && elevated {
+    anyhow::bail!(
+      "Shell exec failed for '{command}': `--elevated` is only supported \
+      on Windows."
+    );
+  }
+
   let (program, args) = parse_command(command, state)?;
   tracing::info!(
     "Parsed command program: '{}', args: '{}'.",
@@ -50,6 +66,7 @@ pub fn shell_exec(
         &args,
         &home_dir,
         hide_window,
+        elevated,
       )
     }
   };

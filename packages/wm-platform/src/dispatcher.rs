@@ -23,7 +23,7 @@ use objc2_core_graphics::{CGError, CGEvent, CGWarpMouseCursorPosition};
 use objc2_foundation::NSString;
 #[cfg(target_os = "windows")]
 use windows::{
-  core::{w, PCWSTR},
+  core::{w, HSTRING, PCWSTR},
   Win32::{
     Foundation::{LPARAM, POINT, WPARAM},
     System::Environment::ExpandEnvironmentStringsW,
@@ -172,9 +172,15 @@ pub trait DispatcherExtWindows {
   /// unified, cross-platform way.
   fn expand_env_strings(&self, input: &str) -> crate::Result<String>;
 
-  /// Runs the specified program using `ShellExecuteExW`.
+  /// Launches the specified program.
   ///
   /// If `hide_window` is `true`, the spawned process window is hidden.
+  ///
+  /// If `elevated` is `true`, the program runs with administrator rights.
+  /// This shows a UAC prompt if the current process isn't elevated.
+  /// Otherwise, it runs without administrator rights, even if the current
+  /// process is elevated. In that case, it's launched via Explorer, and
+  /// might be launched later if Explorer isn't ready yet.
   ///
   /// # Platform-specific
   ///
@@ -187,6 +193,7 @@ pub trait DispatcherExtWindows {
     args: &str,
     directory: &Path,
     hide_window: bool,
+    elevated: bool,
   ) -> crate::Result<()>;
 }
 
@@ -311,7 +318,24 @@ impl DispatcherExtWindows for Dispatcher {
     args: &str,
     directory: &Path,
     hide_window: bool,
+    elevated: bool,
   ) -> crate::Result<()> {
+    let is_process_elevated = platform_impl::is_process_elevated()?;
+
+    if is_process_elevated && !elevated {
+      return platform_impl::launch_unelevated(
+        program,
+        args,
+        directory,
+        hide_window,
+      );
+    }
+
+    // The "runas" verb shows a UAC prompt. The default verb is used if the
+    // program can inherit the rights of the current process.
+    let verb =
+      (elevated && !is_process_elevated).then(|| HSTRING::from("runas"));
+
     let program_wide =
       program.encode_utf16().chain(Some(0)).collect::<Vec<_>>();
     let args_wide = args.encode_utf16().chain(Some(0)).collect::<Vec<_>>();
@@ -324,6 +348,9 @@ impl DispatcherExtWindows for Dispatcher {
     let mut exec_info = SHELLEXECUTEINFOW {
       #[allow(clippy::cast_possible_truncation)]
       cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+      lpVerb: verb
+        .as_ref()
+        .map_or(PCWSTR::null(), |verb| PCWSTR(verb.as_ptr())),
       lpFile: PCWSTR(program_wide.as_ptr()),
       lpParameters: PCWSTR(args_wide.as_ptr()),
       lpDirectory: PCWSTR(directory_wide.as_ptr()),

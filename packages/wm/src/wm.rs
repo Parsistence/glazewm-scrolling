@@ -683,8 +683,9 @@ impl WindowManager {
       }
       InvokeCommand::ShellExec {
         hide_window,
+        elevated,
         command,
-      } => shell_exec(&command.join(" "), *hide_window, state),
+      } => shell_exec(&command.join(" "), *hide_window, *elevated, state),
       InvokeCommand::Size(args) => {
         match subject_container.as_window_container() {
           Ok(window) => set_window_size(
