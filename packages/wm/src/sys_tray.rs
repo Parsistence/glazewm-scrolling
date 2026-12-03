@@ -2,7 +2,8 @@ use std::{
   fmt::{self, Display},
   path::Path,
   str::FromStr,
-  sync::{Arc, Mutex},
+  sync::{Arc, Mutex, Weak},
+  time::Duration,
 };
 
 use anyhow::Context;
@@ -58,19 +59,24 @@ impl FromStr for TrayMenuId {
   }
 }
 
+/// Holds the tray icon once it has been created.
+type TrayIconSlot = Mutex<Option<ThreadBound<TrayIcon>>>;
+
 pub struct SystemTray {
   pub config_reload_rx: mpsc::UnboundedReceiver<()>,
   pub exit_rx: mpsc::UnboundedReceiver<()>,
   _icon_thread: Option<std::thread::JoinHandle<()>>,
-  _tray_icon: ThreadBound<TrayIcon>,
+  _tray_icon: Arc<TrayIconSlot>,
 }
 
 impl SystemTray {
-  /// Install the system tray on the main thread after the run loop starts.
-  pub fn new(
-    config_path: &Path,
-    dispatcher: Dispatcher,
-  ) -> anyhow::Result<Self> {
+  /// Installs the system tray.
+  ///
+  /// The tray icon is created in the background on the event loop thread,
+  /// and might appear later (e.g. if the taskbar isn't ready yet when
+  /// launched during login). Failing to create it is not an error, since
+  /// the WM is fully usable without it.
+  pub fn new(config_path: &Path, dispatcher: Dispatcher) -> Self {
     let (exit_tx, exit_rx) = mpsc::unbounded_channel();
     let (config_reload_tx, config_reload_rx) = mpsc::unbounded_channel();
 
@@ -93,14 +99,23 @@ impl SystemTray {
         .unwrap_or(false),
     ));
 
-    let tray_icon = dispatcher.dispatch_sync(|| {
-      let tray_icon = Self::create_tray_icon(
-        *animations_enabled.lock().unwrap(),
-        *run_on_startup_enabled.lock().unwrap(),
-      )
-      .unwrap();
-      ThreadBound::new(tray_icon, dispatcher.clone())
-    })?;
+    let tray_icon = Arc::new(TrayIconSlot::default());
+
+    std::thread::spawn({
+      let tray_icon = Arc::downgrade(&tray_icon);
+      let dispatcher = dispatcher.clone();
+      let animations_enabled = animations_enabled.clone();
+      let run_on_startup_enabled = run_on_startup_enabled.clone();
+
+      move || {
+        Self::install_tray_icon(
+          &tray_icon,
+          &dispatcher,
+          &animations_enabled,
+          &run_on_startup_enabled,
+        );
+      }
+    });
 
     // Spawn thread to handle tray menu events.
     let config_path = config_path.to_owned();
@@ -124,12 +139,94 @@ impl SystemTray {
       }
     });
 
-    Ok(Self {
+    Self {
       config_reload_rx,
       exit_rx,
       _icon_thread: Some(icon_thread),
       _tray_icon: tray_icon,
-    })
+    }
+  }
+
+  /// Creates the tray icon and stores it in the given slot, retrying a
+  /// limited number of times on failure.
+  ///
+  /// Blocks until the icon is created, all attempts have failed, or the
+  /// `SystemTray` is dropped.
+  ///
+  /// # Platform-specific
+  ///
+  /// - **Windows**: Waits for the taskbar to be ready before each attempt.
+  ///   Creating the icon would otherwise fail, after blocking the event
+  ///   loop for several seconds.
+  fn install_tray_icon(
+    slot: &Weak<TrayIconSlot>,
+    dispatcher: &Dispatcher,
+    animations_enabled: &Mutex<bool>,
+    run_on_startup_enabled: &Mutex<bool>,
+  ) {
+    const MAX_ATTEMPTS: u32 = 5;
+    const RETRY_DELAY: Duration = Duration::from_secs(1);
+
+    let mut attempt = 1;
+
+    while slot.strong_count() > 0 {
+      #[cfg(target_os = "windows")]
+      if !dispatcher.is_taskbar_ready() {
+        std::thread::sleep(RETRY_DELAY);
+        continue;
+      }
+
+      // Errors have to be returned from the closure rather than unwrapped.
+      // A panic within the event loop's window procedure can't unwind, and
+      // aborts the process.
+      let result = dispatcher
+        .dispatch_sync(|| {
+          let animations_enabled = animations_enabled
+            .lock()
+            .map_or_else(|err| *err.into_inner(), |enabled| *enabled);
+          let run_on_startup_enabled = run_on_startup_enabled
+            .lock()
+            .map_or_else(|err| *err.into_inner(), |enabled| *enabled);
+
+          Self::create_tray_icon(
+            animations_enabled,
+            run_on_startup_enabled,
+          )
+          .map(|icon| ThreadBound::new(icon, dispatcher.clone()))
+        })
+        .map_err(anyhow::Error::from)
+        .flatten();
+
+      match result {
+        Ok(icon) => {
+          if let Some(slot) = slot.upgrade() {
+            *slot
+              .lock()
+              .unwrap_or_else(std::sync::PoisonError::into_inner) =
+              Some(icon);
+          }
+
+          tracing::info!("System tray icon created.");
+          return;
+        }
+        Err(err) if attempt < MAX_ATTEMPTS => {
+          tracing::warn!(
+            "Failed to create system tray icon (attempt \
+             {attempt}/{MAX_ATTEMPTS}): {err}"
+          );
+        }
+        Err(err) => {
+          tracing::error!(
+            "Failed to create system tray icon. Continuing without it: \
+             {err}"
+          );
+          return;
+        }
+      }
+
+      attempt += 1;
+      std::thread::sleep(RETRY_DELAY);
+    }
   }
 
   fn create_tray_icon(

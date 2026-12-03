@@ -129,7 +129,7 @@ async fn start_wm(
   let mut config = UserConfig::new(config_path)?;
 
   // Add application icon to system tray.
-  let mut tray = SystemTray::new(&config.path, dispatcher.clone())?;
+  let mut tray = SystemTray::new(&config.path, dispatcher.clone());
 
   let mut wm = WindowManager::new(&mut config, dispatcher.clone())?;
 
@@ -366,6 +366,14 @@ fn setup_logging(verbosity: &Verbosity) -> anyhow::Result<()> {
     );
 
   tracing::subscriber::set_global_default(subscriber)?;
+
+  // Log panics, since stderr isn't visible when launched without a console
+  // (e.g. at login).
+  let default_panic_hook = std::panic::take_hook();
+  std::panic::set_hook(Box::new(move |info| {
+    tracing::error!("{info}");
+    default_panic_hook(info);
+  }));
 
   tracing::info!(
     "Starting WM with log level {:?}.",

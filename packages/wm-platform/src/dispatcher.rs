@@ -23,9 +23,9 @@ use objc2_core_graphics::{CGError, CGEvent, CGWarpMouseCursorPosition};
 use objc2_foundation::NSString;
 #[cfg(target_os = "windows")]
 use windows::{
-  core::PCWSTR,
+  core::{w, PCWSTR},
   Win32::{
-    Foundation::POINT,
+    Foundation::{LPARAM, POINT, WPARAM},
     System::Environment::ExpandEnvironmentStringsW,
     UI::{
       Input::KeyboardAndMouse::{
@@ -36,11 +36,11 @@ use windows::{
         SHELLEXECUTEINFOW,
       },
       WindowsAndMessaging::{
-        GetCursorPos, MessageBoxW, SetCursorPos, SystemParametersInfoW,
-        ANIMATIONINFO, MB_ICONERROR, MB_OK, MB_SYSTEMMODAL,
-        SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_GETANIMATION,
-        SPI_SETANIMATION, SW_HIDE, SW_NORMAL,
-        SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+        FindWindowW, GetCursorPos, MessageBoxW, SendMessageTimeoutW,
+        SetCursorPos, SystemParametersInfoW, ANIMATIONINFO, MB_ICONERROR,
+        MB_OK, MB_SYSTEMMODAL, SMTO_ABORTIFHUNG, SPIF_SENDCHANGE,
+        SPIF_UPDATEINIFILE, SPI_GETANIMATION, SPI_SETANIMATION, SW_HIDE,
+        SW_NORMAL, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_NULL,
       },
     },
   },
@@ -150,6 +150,16 @@ pub trait DispatcherExtWindows {
     enable: bool,
   ) -> crate::Result<()>;
 
+  /// Gets whether the taskbar exists and responds to messages.
+  ///
+  /// This isn't the case yet when launched early during login. Blocks for
+  /// up to 1 second if the taskbar is unresponsive.
+  ///
+  /// # Platform-specific
+  ///
+  /// This method is only available on Windows.
+  fn is_taskbar_ready(&self) -> bool;
+
   /// Expands `%VAR%` environment variable references in `input`.
   ///
   /// Returns the expanded string.
@@ -244,6 +254,29 @@ impl DispatcherExtWindows for Dispatcher {
     }?;
 
     Ok(())
+  }
+
+  fn is_taskbar_ready(&self) -> bool {
+    const TIMEOUT_MS: u32 = 1000;
+
+    // SAFETY: The class name is a valid null-terminated string.
+    let taskbar = unsafe { FindWindowW(w!("Shell_TrayWnd"), None) };
+
+    // SAFETY: `WM_NULL` carries no data, and an invalid window handle only
+    // causes the call to fail.
+    taskbar.0 != 0
+      && unsafe {
+        SendMessageTimeoutW(
+          taskbar,
+          WM_NULL,
+          WPARAM(0),
+          LPARAM(0),
+          SMTO_ABORTIFHUNG,
+          TIMEOUT_MS,
+          None,
+        )
+      }
+      .0 != 0
   }
 
   fn expand_env_strings(&self, input: &str) -> crate::Result<String> {
