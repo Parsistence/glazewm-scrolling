@@ -281,7 +281,7 @@ keybindings:
   # Scrolling layout: toggle the focused column between full width and
   # its previous width.
   - commands: ['toggle-column-full-width']
-    bindings: ['alt+shift+c']
+    bindings: ['alt+f']
 
   # Scrolling layout: scroll to center the focused column.
   - commands: ['center-column']
@@ -313,10 +313,6 @@ keybindings:
   # Change the focused window to be tiling.
   - commands: ['toggle-tiling']
     bindings: ['alt+t']
-
-  # Change the focused window to be fullscreen.
-  - commands: ['toggle-fullscreen']
-    bindings: ['alt+f']
 
   # Minimize focused window.
   - commands: ['toggle-minimized']

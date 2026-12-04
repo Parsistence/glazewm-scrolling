@@ -85,7 +85,7 @@ Percentages are relative to the workspace width (the monitor width minus outer g
 | `consume-into-column --from left\|right` | `alt+shift+i` (right) | Pull the top window of the column to the left/right into the bottom of the focused column. Focus stays put. |
 | `expel-from-column --direction left\|right --last` | `alt+shift+o` (right) | Move the bottom window of the focused column out into a new column to the left/right. Focus stays put. |
 | `cycle-column-width` | `alt+w` | Cycle the focused column's width through `column_width_presets`. |
-| `toggle-column-full-width` | `alt+shift+c` | Toggle the focused column between full width and its previous width. |
+| `toggle-column-full-width` | `alt+f` | Toggle the focused column between full width and its previous width. |
 | `center-column` | `alt+c` | Scroll to center the focused column. It stays centered until focus moves to a column outside the view. Columns near either end of the strip can only be centered as far as the strip allows. |
 | `focus --column first\|last` | `alt+home` / `alt+end` | Focus the first/last column. |
 | `move --column first\|last` | `alt+shift+home` / `alt+shift+end` | Move the focused column to the start/end of the strip. |
