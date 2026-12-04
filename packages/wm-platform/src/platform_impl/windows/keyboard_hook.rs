@@ -4,8 +4,10 @@ use windows::Win32::{
   Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM},
   UI::{
     Input::KeyboardAndMouse::{
-      GetKeyState, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL,
-      VK_RMENU, VK_RSHIFT, VK_RWIN,
+      GetKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+      KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_LCONTROL,
+      VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU, VK_RSHIFT,
+      VK_RWIN,
     },
     WindowsAndMessaging::{
       CallNextHookEx, SetWindowsHookExW, UnhookWindowsHookEx, HHOOK,
@@ -15,6 +17,13 @@ use windows::Win32::{
 };
 
 use crate::{Dispatcher, Key, KeyCode};
+
+/// Virtual key code sent to keep the Start menu closed after an
+/// intercepted Win keybinding.
+///
+/// `0xE8` is unassigned, so applications ignore it. It must not map to a
+/// [`Key`], since the hook also receives the events that it sends.
+const MASK_KEY: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
 
 /// Callback stored in [`HOOK`] for intercepting keyboard events.
 type HookCallback = Box<dyn Fn(KeyEvent) -> bool>;
@@ -177,6 +186,8 @@ impl KeyboardHook {
       is_keypress,
     };
 
+    let is_win_down = key_event.is_key_down(Key::Win);
+
     let should_intercept = HOOK.with(|state| {
       if let Some(callback) = state.take() {
         let result = callback(key_event);
@@ -188,15 +199,65 @@ impl KeyboardHook {
     });
 
     if should_intercept {
+      if is_win_down {
+        Self::send_mask_key();
+      }
+
       return LRESULT(1);
     }
 
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
+  }
+
+  /// Sends a press and release of [`MASK_KEY`].
+  ///
+  /// Windows opens the Start menu when the Win key is released without
+  /// another key having been pressed. Intercepted keys aren't seen by
+  /// Windows, so another key press has to take their place.
+  fn send_mask_key() {
+    let create_input = |flags: KEYBD_EVENT_FLAGS| INPUT {
+      r#type: INPUT_KEYBOARD,
+      Anonymous: INPUT_0 {
+        ki: KEYBDINPUT {
+          wVk: MASK_KEY,
+          dwFlags: flags,
+          ..Default::default()
+        },
+      },
+    };
+
+    let inputs = [
+      create_input(KEYBD_EVENT_FLAGS::default()),
+      create_input(KEYEVENTF_KEYUP),
+    ];
+
+    // SAFETY: `inputs` holds initialized keyboard inputs, and the size
+    // passed is that of `INPUT`.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+    let sent_count =
+      unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+
+    if sent_count as usize != inputs.len() {
+      tracing::warn!(
+        "Failed to send mask key: {}",
+        windows::core::Error::from_win32()
+      );
+    }
   }
 }
 
 impl Drop for KeyboardHook {
   fn drop(&mut self) {
     let _ = self.terminate();
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn mask_key_is_not_a_bindable_key() {
+    assert!(Key::try_from(KeyCode(MASK_KEY.0)).is_err());
   }
 }
