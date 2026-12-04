@@ -124,7 +124,7 @@ general:
 
 可用的键盘快捷键可以通过 `keybindings` 选项自定义。快捷键由一个或多个按键组合和按下时运行的一个或多个命令组成。
 
-建议使用 alt 键作为快捷键。不幸的是，Windows 键很难重新映射，因为操作系统保留了某些快捷键（例如 `lwin+l`）。
+默认快捷键主要使用 Windows 键（`win`），工作区 1-9 使用 alt 键。使用 Windows 键的快捷键会替代相同按键的系统快捷键，但 `win+l` 除外，它始终会锁定屏幕。
 
 ```yaml
 keybindings:
@@ -353,7 +353,7 @@ binding_modes:
 
 **问：如何创建 `<插入布局>`？**
 
-您可以通过使用 `alt+v` 更改平铺方向来创建自定义布局。这会改变下一个窗口相对于当前窗口的放置位置。如果当前窗口的方向是水平的，新窗口将放置在其右侧。如果是垂直的，将放置在其下方。这也适用于移动窗口；固定窗口的平铺方向将影响移动窗口的放置位置。
+您可以通过使用 `win+\` 更改平铺方向来创建自定义布局。这会改变下一个窗口相对于当前窗口的放置位置。如果当前窗口的方向是水平的，新窗口将放置在其右侧。如果是垂直的，将放置在其下方。这也适用于移动窗口；固定窗口的平铺方向将影响移动窗口的放置位置。
 
 社区制作的脚本如 [Dutch-Raptor/GAT-GWM](https://github.com/Dutch-Raptor/GAT-GWM) 和 [burgr033/GlazeWM-autotiling-python](https://github.com/burgr033/GlazeWM-autotiling-python) 可用于自动更改平铺方向。目前不支持自动布局的原生支持。
 
@@ -373,7 +373,7 @@ window_rules:
 
 **问：当 `<插入应用程序>` 聚焦时，如何忽略 GlazeWM 的快捷键？**
 
-目前不支持此功能，但是，默认配置中的快捷键 `alt+shift+p` 用于禁用所有其他快捷键，直到再次按下 `alt+shift+p`。
+目前不支持此功能，但是，默认配置中的快捷键 `win+shift+p` 用于禁用所有其他快捷键，直到再次按下 `win+shift+p`。
 
 [discord-badge]: https://img.shields.io/discord/1041662798196908052.svg?logo=discord&colorB=7289DA
 [discord-link]: https://discord.gg/ud6z3qjRvM

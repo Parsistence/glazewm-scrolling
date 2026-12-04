@@ -451,6 +451,25 @@ mod tests {
   }
 
   #[test]
+  fn sample_config_has_no_duplicate_keybindings() {
+    let config: ParsedConfig =
+      serde_yaml::from_str(SAMPLE_CONFIG).unwrap();
+
+    let bindings = config
+      .keybindings
+      .iter()
+      .flat_map(|keybinding| &keybinding.bindings)
+      .collect::<Vec<_>>();
+
+    for (index, binding) in bindings.iter().enumerate() {
+      assert!(
+        !bindings[..index].contains(binding),
+        "Duplicate keybinding: {binding:?}"
+      );
+    }
+  }
+
+  #[test]
   fn workspace_layout_can_be_set_per_workspace() {
     let config: ParsedConfig = serde_yaml::from_str(
       "workspaces:\n  - name: '1'\n    layout: 'tiling'\n  - name: '2'\n",

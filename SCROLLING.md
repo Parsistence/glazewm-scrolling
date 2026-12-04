@@ -37,7 +37,7 @@ Switching a workspace between layouts keeps its windows and their order.
 
 - **Columns.** Each window opens in a new column to the right of the focused one. The column takes `default_column_width` (50% by default) of the workspace width. Columns may extend past the screen.
 - **Scrolling follows focus.** The view scrolls just far enough to show the focused column in full. `focus --direction left|right` moves between columns; at either end of the strip it continues to the adjacent monitor, as in upstream GlazeWM.
-- **Stacks.** A column can hold several windows stacked vertically. `consume-into-column` stacks the focused window into the neighbouring column, and `expel-from-column` moves it out into its own column. As in PaperWM, `consume-into-column --from right` (`alt+shift+i`) instead pulls the neighbouring window into the focused column, and `expel-from-column --direction right --last` (`alt+shift+o`) pushes the column's bottom window out. `focus --direction up|down` moves within a stack, and `move --direction up|down` reorders it.
+- **Stacks.** A column can hold several windows stacked vertically. `consume-into-column` stacks the focused window into the neighbouring column, and `expel-from-column` moves it out into its own column. As in PaperWM, `consume-into-column --from right` (`win+i`) instead pulls the neighbouring window into the focused column, and `expel-from-column --direction right --last` (`win+o`) pushes the column's bottom window out. `focus --direction up|down` moves within a stack, and `move --direction up|down` reorders it.
 - **Moving columns.** `move --direction left|right` swaps the whole focused column with its neighbour.
 - **Widths.** `cycle-column-width` steps the focused column through `column_width_presets`. `resize --width` and `size --width` work on whole columns, relative to the workspace width.
 - **Off-screen columns** are hidden from the screen but stay in the taskbar. Focusing one (for example from the taskbar) scrolls to it. If GlazeWM Scrolling exits or crashes, all windows are restored.
@@ -76,19 +76,21 @@ Percentages are relative to the workspace width (the monitor width minus outer g
 
 ## Commands
 
+The default keybindings mostly follow PaperWM's, with the Windows key (`win`) as the modifier. They replace some Windows shortcuts, e.g. `win+r` (Run) and `win+i` (Settings). Workspaces 1-9 are on `alt+1` to `alt+9`. On macOS, `win` is the Cmd key, so change the modifier there to keep app shortcuts like Cmd+C.
+
 | Command | Default binding | Description |
 | --- | --- | --- |
-| `toggle-layout` | `alt+shift+v` | Toggle the focused workspace between scrolling and tiling. |
+| `toggle-layout` | `win+shift+\` | Toggle the focused workspace between scrolling and tiling. |
 | `set-layout --layout scrolling\|tiling` | | Set the focused workspace's layout. |
-| `consume-into-column --direction left\|right` | `alt+,` / `alt+.` | Stack the focused window into the column to the left/right. |
-| `expel-from-column --direction left\|right` | `alt+shift+,` / `alt+shift+.` | Move the focused window out of its column, into a new column to the left/right. |
-| `consume-into-column --from left\|right` | `alt+shift+i` (right) | Pull the top window of the column to the left/right into the bottom of the focused column. Focus stays put. |
-| `expel-from-column --direction left\|right --last` | `alt+shift+o` (right) | Move the bottom window of the focused column out into a new column to the left/right. Focus stays put. |
-| `cycle-column-width` | `alt+w` | Cycle the focused column's width through `column_width_presets`. |
-| `toggle-column-full-width` | `alt+f` | Toggle the focused column between full width and its previous width. |
-| `center-column` | `alt+c` | Scroll to center the focused column. It stays centered until focus moves to a column outside the view. Columns near either end of the strip can only be centered as far as the strip allows. |
-| `focus --column first\|last` | `alt+home` / `alt+end` | Focus the first/last column. |
-| `move --column first\|last` | `alt+shift+home` / `alt+shift+end` | Move the focused column to the start/end of the strip. |
+| `consume-into-column --direction left\|right` | `win+[` / `win+]` | Stack the focused window into the column to the left/right. |
+| `expel-from-column --direction left\|right` | `win+shift+[` / `win+shift+o` | Move the focused window out of its column, into a new column to the left/right. |
+| `consume-into-column --from left\|right` | `win+i` (right) | Pull the top window of the column to the left/right into the bottom of the focused column. Focus stays put. |
+| `expel-from-column --direction left\|right --last` | `win+o` (right) | Move the bottom window of the focused column out into a new column to the left/right. Focus stays put. |
+| `cycle-column-width` | `win+r` | Cycle the focused column's width through `column_width_presets`. |
+| `toggle-column-full-width` | `win+f` | Toggle the focused column between full width and its previous width. |
+| `center-column` | `win+c` | Scroll to center the focused column. It stays centered until focus moves to a column outside the view. Columns near either end of the strip can only be centered as far as the strip allows. |
+| `focus --column first\|last` | `win+home` / `win+end` | Focus the first/last column. |
+| `move --column first\|last` | `win+shift+home` / `win+shift+end` | Move the focused column to the start/end of the strip. |
 | `scroll --direction left\|right` | | Focus the adjacent column without leaving the workspace or moving the cursor. Meant for bars (mouse wheel). |
 | `shell-exec [--elevated] [--hide-window] <program>` | | Launch a program. Unlike in upstream GlazeWM, it runs without administrator rights even if GlazeWM Scrolling runs as administrator. `--elevated` launches it as administrator (Windows-only), with a UAC prompt if GlazeWM Scrolling isn't. Flags go before the program. |
 

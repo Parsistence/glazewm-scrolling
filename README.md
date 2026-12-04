@@ -129,7 +129,7 @@ general:
 
 The available keyboard shortcuts can be customized via the `keybindings` option. A keybinding consists of one or more key combinations and one or more commands to run when pressed.
 
-It's recommended to use the alt key for keybindings. The Windows key is unfortunately a pain to remap, since the OS reserves certain keybindings (e.g. `lwin+l`).
+The default keybindings mostly use the Windows key (`win`), and the alt key for workspaces 1-9. Keybindings with the Windows key replace the OS shortcut for the same keys, except for `win+l`, which always locks the screen.
 
 ```yaml
 keybindings:
@@ -365,7 +365,7 @@ Right-click the GlazeWM icon in the system tray and select "Run on system startu
 
 **Q: How can I create `<insert layout>`?**
 
-You can create custom layouts by changing the tiling direction with `alt+v`. This changes where the next window is placed _in relation to the current window_. If the current window's direction is horizontal, the new window will be placed to the right of it. If it is vertical, it will be placed below it. This also applies when moving windows; the tiling direction of the stationary window will affect where the moved window will be placed.
+You can create custom layouts by changing the tiling direction with `win+\`. This changes where the next window is placed _in relation to the current window_. If the current window's direction is horizontal, the new window will be placed to the right of it. If it is vertical, it will be placed below it. This also applies when moving windows; the tiling direction of the stationary window will affect where the moved window will be placed.
 
 Community-made scripts like [Dutch-Raptor/GAT-GWM](https://github.com/Dutch-Raptor/GAT-GWM) and [burgr033/GlazeWM-autotiling-python](https://github.com/burgr033/GlazeWM-autotiling-python) can be used to automatically change the tiling direction. Native support for automatic layouts isn't _currently_ supported.
 
@@ -385,7 +385,7 @@ Programs like Winlister or AutoHotkey's Window Spy can be useful for getting inf
 
 **Q: How can I ignore GlazeWM's keybindings when `<insert application>` is focused?**
 
-This isn't currently supported, however, the keybinding `alt+shift+p` in the default config is used to disable all other keybindings until `alt+shift+p` is pressed again.
+This isn't currently supported, however, the keybinding `win+shift+p` in the default config is used to disable all other keybindings until `win+shift+p` is pressed again.
 
 [discord-badge]: https://img.shields.io/discord/1041662798196908052.svg?logo=discord&colorB=7289DA
 [discord-link]: https://discord.gg/ud6z3qjRvM

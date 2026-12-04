@@ -189,6 +189,8 @@ window_rules:
 
 binding_modes:
   # When enabled, the focused window can be resized via arrow keys or HJKL.
+  # Not bound to a key by default. To use it, add a keybinding that runs
+  # `wm-enable-binding-mode --name resize`.
   - name: 'resize'
     keybindings:
       - commands: ['resize --width -2%']
@@ -199,104 +201,102 @@ binding_modes:
         bindings: ['k', 'up']
       - commands: ['resize --height -2%']
         bindings: ['j', 'down']
-      # Press escape/enter/alt+r to return to default keybindings.
+      # Press escape/enter to return to default keybindings.
       - commands: ['wm-disable-binding-mode --name resize']
-        bindings: ['escape', 'enter', 'alt+r']
+        bindings: ['escape', 'enter']
 
+# Most keybindings follow PaperWM's defaults, with `win` as the modifier.
+# - Windows: `win+l` can't be used, since Windows always locks the screen.
+# - macOS: `win` is the Cmd key, so these override app shortcuts such as
+#   Cmd+C. Use another modifier (e.g. `alt`) instead.
 keybindings:
   # Shift focus in a given direction.
   - commands: ['focus --direction left']
-    bindings: ['alt+h', 'alt+left']
+    bindings: ['win+left']
   - commands: ['focus --direction right']
-    bindings: ['alt+l', 'alt+right']
+    bindings: ['win+right']
   - commands: ['focus --direction up']
-    bindings: ['alt+k', 'alt+up']
+    bindings: ['win+up']
   - commands: ['focus --direction down']
-    bindings: ['alt+j', 'alt+down']
+    bindings: ['win+down']
 
   # Move focused window in a given direction.
   - commands: ['move --direction left']
-    bindings: ['alt+shift+h', 'alt+shift+left']
+    bindings: ['win+shift+oem_comma', 'win+shift+h']
   - commands: ['move --direction right']
-    bindings: ['alt+shift+l', 'alt+shift+right']
+    bindings: ['win+shift+oem_period', 'win+shift+l']
   - commands: ['move --direction up']
-    bindings: ['alt+shift+k', 'alt+shift+up']
+    bindings: ['win+ctrl+up', 'win+shift+k']
   - commands: ['move --direction down']
-    bindings: ['alt+shift+j', 'alt+shift+down']
+    bindings: ['win+ctrl+down', 'win+shift+j']
 
   # Resize focused window by a percentage or pixel amount.
   - commands: ['resize --width -2%']
-    bindings: ['alt+u']
+    bindings: ['win+oem_minus']
   - commands: ['resize --width +2%']
-    bindings: ['alt+p']
+    bindings: ['win+oem_plus']
   - commands: ['resize --height +2%']
-    bindings: ['alt+o']
+    bindings: ['win+shift+oem_plus']
   - commands: ['resize --height -2%']
-    bindings: ['alt+i']
+    bindings: ['win+shift+oem_minus']
 
-  # As an alternative to the resize keybindings above, resize mode enables
-  # resizing via arrow keys or HJKL. The binding mode is defined above with
-  # the name 'resize'.
-  - commands: ['wm-enable-binding-mode --name resize']
-    bindings: ['alt+r']
-
-  # Disables window management and all other keybindings until alt+shift+p
+  # Disables window management and all other keybindings until win+shift+p
   # is pressed again.
   - commands: ['wm-toggle-pause']
-    bindings: ['alt+shift+p']
+    bindings: ['win+shift+p']
 
   # Change tiling direction. This determines where new tiling windows will
   # be inserted. Has no effect on the columns of scrolling workspaces.
   - commands: ['toggle-tiling-direction']
-    bindings: ['alt+v']
+    bindings: ['win+oem_pipe']
 
   # Toggle the focused workspace between the scrolling and tiling layouts.
   - commands: ['toggle-layout']
-    bindings: ['alt+shift+v']
+    bindings: ['win+shift+oem_pipe']
 
   # Scrolling layout: stack the focused window into the column to the
   # left/right, or move it out of its column into a new one.
   - commands: ['consume-into-column --direction left']
-    bindings: ['alt+oem_comma']
+    bindings: ['win+oem_open_brackets']
   - commands: ['consume-into-column --direction right']
-    bindings: ['alt+oem_period']
+    bindings: ['win+oem_close_brackets']
   - commands: ['expel-from-column --direction left']
-    bindings: ['alt+shift+oem_comma']
+    bindings: ['win+shift+oem_open_brackets']
   - commands: ['expel-from-column --direction right']
-    bindings: ['alt+shift+oem_period']
+    bindings: ['win+shift+o']
 
   # Scrolling layout (as in PaperWM): pull the top window of the column to
   # the right into the focused column, or move the bottom window of the
   # focused column out into a new column to the right. Focus stays put.
   - commands: ['consume-into-column --from right']
-    bindings: ['alt+shift+i']
+    bindings: ['win+i']
   - commands: ['expel-from-column --direction right --last']
-    bindings: ['alt+shift+o']
+    bindings: ['win+o']
 
   # Scrolling layout: cycle the focused column's width through
   # `column_width_presets`.
   - commands: ['cycle-column-width']
-    bindings: ['alt+w']
+    bindings: ['win+r']
 
   # Scrolling layout: toggle the focused column between full width and
   # its previous width.
   - commands: ['toggle-column-full-width']
-    bindings: ['alt+f']
+    bindings: ['win+f']
 
   # Scrolling layout: scroll to center the focused column.
   - commands: ['center-column']
-    bindings: ['alt+c']
+    bindings: ['win+c']
 
   # Scrolling layout: focus the first/last column, or move the focused
   # column to the start/end of the strip.
   - commands: ['focus --column first']
-    bindings: ['alt+home']
+    bindings: ['win+home']
   - commands: ['focus --column last']
-    bindings: ['alt+end']
+    bindings: ['win+end']
   - commands: ['move --column first']
-    bindings: ['alt+shift+home']
+    bindings: ['win+shift+home']
   - commands: ['move --column last']
-    bindings: ['alt+shift+end']
+    bindings: ['win+shift+end']
 
   # Scrolling layout: `scroll --direction left|right` focuses the adjacent
   # column without leaving the workspace or moving the cursor. Intended to
@@ -304,35 +304,35 @@ keybindings:
 
   # Change focus from tiling windows -> floating -> fullscreen.
   - commands: ['wm-cycle-focus']
-    bindings: ['alt+space']
+    bindings: ['win+escape']
 
   # Change the focused window to be floating.
   - commands: ['toggle-floating --centered']
-    bindings: ['alt+shift+space']
+    bindings: ['win+ctrl+escape']
 
-  # Change the focused window to be tiling.
-  - commands: ['toggle-tiling']
-    bindings: ['alt+t']
+  # Change the focused window to be fullscreen.
+  - commands: ['toggle-fullscreen']
+    bindings: ['win+shift+f']
 
   # Minimize focused window.
   - commands: ['toggle-minimized']
-    bindings: ['alt+m']
+    bindings: ['win+shift+n']
 
   # Close focused window.
   - commands: ['close']
-    bindings: ['alt+shift+q']
+    bindings: ['win+backspace']
 
   # Kill GlazeWM process safely.
   - commands: ['wm-exit']
-    bindings: ['alt+shift+e']
+    bindings: ['win+shift+e']
 
   # Re-evaluate configuration file.
   - commands: ['wm-reload-config']
-    bindings: ['alt+shift+r']
+    bindings: ['win+ctrl+shift+r']
 
   # Redraw all windows.
   - commands: ['wm-redraw']
-    bindings: ['alt+shift+w']
+    bindings: ['win+shift+w']
 
   # Launch CMD terminal. Alternatively, use `shell-exec wt` or
   # `shell-exec %ProgramFiles%/Git/git-bash.exe` to start Windows
@@ -340,17 +340,17 @@ keybindings:
   # Programs are launched without administrator rights. To launch as
   # administrator, use `shell-exec --elevated wt`.
   - commands: ['shell-exec cmd']
-    bindings: ['alt+enter']
+    bindings: ['win+enter']
 
   # Focus the next/previous active workspace defined in `workspaces` config.
   - commands: ['focus --next-active-workspace']
-    bindings: ['alt+s']
+    bindings: ['win+page_down']
   - commands: ['focus --prev-active-workspace']
-    bindings: ['alt+a']
+    bindings: ['win+page_up']
 
   # Focus the workspace that last had focus.
   - commands: ['focus --recent-workspace']
-    bindings: ['alt+d']
+    bindings: ['win+oem_tilde']
 
   # Change focus to a workspace defined in `workspaces` config.
   - commands: ['focus --workspace 1']
@@ -375,13 +375,13 @@ keybindings:
   # Move the focused window's parent workspace to a monitor in a given
   # direction.
   - commands: ['move-workspace --direction left']
-    bindings: ['alt+shift+a']
+    bindings: ['ctrl+alt+shift+left']
   - commands: ['move-workspace --direction right']
-    bindings: ['alt+shift+f']
+    bindings: ['ctrl+alt+shift+right']
   - commands: ['move-workspace --direction up']
-    bindings: ['alt+shift+d']
+    bindings: ['ctrl+alt+shift+up']
   - commands: ['move-workspace --direction down']
-    bindings: ['alt+shift+s']
+    bindings: ['ctrl+alt+shift+down']
 
   # Move focused window to a workspace defined in `workspaces` config.
   - commands: ['move --workspace 1', 'focus --workspace 1']
