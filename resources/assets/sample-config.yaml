@@ -222,13 +222,13 @@ keybindings:
 
   # Move focused window in a given direction.
   - commands: ['move --direction left']
-    bindings: ['win+ctrl+left', 'win+shift+oem_comma', 'win+shift+h']
+    bindings: ['win+ctrl+left', 'win+shift+oem_comma']
   - commands: ['move --direction right']
-    bindings: ['win+ctrl+right', 'win+shift+oem_period', 'win+shift+l']
+    bindings: ['win+ctrl+right', 'win+shift+oem_period']
   - commands: ['move --direction up']
-    bindings: ['win+ctrl+up', 'win+shift+k']
+    bindings: ['win+ctrl+up']
   - commands: ['move --direction down']
-    bindings: ['win+ctrl+down', 'win+shift+j']
+    bindings: ['win+ctrl+down']
 
   # Resize focused window by a percentage or pixel amount.
   - commands: ['resize --width -2%']
@@ -328,7 +328,7 @@ keybindings:
 
   # Re-evaluate configuration file.
   - commands: ['wm-reload-config']
-    bindings: ['win+ctrl+shift+r']
+    bindings: ['win+ctrl+shift+c']
 
   # Redraw all windows.
   - commands: ['wm-redraw']
