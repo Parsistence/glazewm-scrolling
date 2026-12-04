@@ -76,7 +76,7 @@ Percentages are relative to the workspace width (the monitor width minus outer g
 
 ## Commands
 
-The default keybindings mostly follow PaperWM's, with the Windows key (`win`) as the modifier. They replace some Windows shortcuts, e.g. `win+r` (Run) and `win+i` (Settings). Workspaces 1-9 are on `alt+1` to `alt+9`. On macOS, `win` is the Cmd key, so change the modifier there to keep app shortcuts like Cmd+C.
+The default keybindings mostly follow PaperWM's, with the Windows key (`win`) as the modifier. They replace some Windows shortcuts, e.g. `win+r` (Run) and `win+i` (Settings). Workspaces 1-9 are on `alt+1` to `alt+9`, and `win+ctrl+1` to `win+ctrl+9` move the focused window there. On macOS, `win` is the Cmd key, so change the modifier there to keep app shortcuts like Cmd+C.
 
 | Command | Default binding | Description |
 | --- | --- | --- |
