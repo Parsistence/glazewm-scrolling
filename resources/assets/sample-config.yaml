@@ -222,9 +222,9 @@ keybindings:
 
   # Move focused window in a given direction.
   - commands: ['move --direction left']
-    bindings: ['win+shift+oem_comma', 'win+shift+h']
+    bindings: ['win+ctrl+left', 'win+shift+oem_comma', 'win+shift+h']
   - commands: ['move --direction right']
-    bindings: ['win+shift+oem_period', 'win+shift+l']
+    bindings: ['win+ctrl+right', 'win+shift+oem_period', 'win+shift+l']
   - commands: ['move --direction up']
     bindings: ['win+ctrl+up', 'win+shift+k']
   - commands: ['move --direction down']
