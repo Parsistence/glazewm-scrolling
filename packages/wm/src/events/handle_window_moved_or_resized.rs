@@ -9,6 +9,8 @@ use wm_platform::NativeWindowWindowsExt;
 use wm_platform::{LengthValue, MouseButton, RectDelta};
 use wm_platform::{NativeWindow, Rect};
 
+#[cfg(target_os = "windows")]
+use crate::pending_window_moves::MoveEcho;
 use crate::{
   commands::{
     container::{flatten_split_container, move_container_within_tree},
@@ -110,6 +112,24 @@ pub fn handle_window_moved_or_resized(
     // `PlatformEvent::WindowMinimized` event handler instead.
     if is_minimized {
       return Ok(());
+    }
+
+    // Ignore the window reaching a position the WM requested before a
+    // newer, still pending move. For example, an app can make itself
+    // fullscreen before the WM's initial move of its window is applied,
+    // which must not be mistaken for the app exiting fullscreen.
+    #[cfg(target_os = "windows")]
+    if !is_interactive_start {
+      let outer_frame = try_warn!(window.native().frame_with_shadows());
+
+      let echo = state
+        .pending_window_moves
+        .take_echo(window.native().id(), &outer_frame);
+
+      if echo == MoveEcho::Stale {
+        tracing::info!("Ignoring outdated move of window: {window}");
+        return Ok(());
+      }
     }
 
     // Detect whether the window is starting to be interactively moved or

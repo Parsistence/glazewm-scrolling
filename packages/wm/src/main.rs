@@ -41,6 +41,8 @@ mod events;
 mod ipc_server;
 mod models;
 mod pending_sync;
+#[cfg(target_os = "windows")]
+mod pending_window_moves;
 mod scroll_animations;
 mod scrolling;
 mod sys_tray;

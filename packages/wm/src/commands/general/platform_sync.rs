@@ -14,6 +14,8 @@ use wm_platform::NativeWindowWindowsExt;
 use wm_platform::{CornerStyle, OpacityValue};
 use wm_platform::{Rect, SlideRequest, SlideTarget, WindowZOrder};
 
+#[cfg(target_os = "windows")]
+use crate::pending_window_moves::PendingWindowMoves;
 use crate::{
   models::{Container, WindowContainer, Workspace},
   scrolling::{self, ColumnVisibility, PeekDecision, RevealMode},
@@ -767,6 +769,8 @@ fn redraw_containers(
       is_visible,
       is_scrolled_out,
       is_parked,
+      #[cfg(target_os = "windows")]
+      &mut state.pending_window_moves,
       config,
     ) {
       tracing::warn!("Failed to set window position: {}", err);
@@ -826,6 +830,7 @@ fn redraw_containers(
 /// visible in the taskbar. Those in columns outside the viewport
 /// (`is_parked`) are also moved within the viewport, so that they stay
 /// on-screen if the WM exits without restoring them.
+#[allow(clippy::too_many_arguments)]
 fn reposition_window(
   window: &WindowContainer,
   hide_corner: HideCorner,
@@ -837,6 +842,7 @@ fn reposition_window(
   #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
   is_scrolled_out: bool,
   is_parked: bool,
+  #[cfg(target_os = "windows")] pending_moves: &mut PendingWindowMoves,
   config: &UserConfig,
 ) -> anyhow::Result<()> {
   let rect = window
@@ -881,12 +887,13 @@ fn reposition_window(
     // Even though the window size is unchanged, `NativeWindow::set_frame`
     // is used instead of `NativeWindow::reposition` because the latter
     // resulted in occasional incorrect positionings on macOS.
-    window.native().set_frame(&Rect::from_xy(
-      position_x,
-      position_y,
-      frame.width(),
-      frame.height(),
-    ))?;
+    let corner_rect =
+      Rect::from_xy(position_x, position_y, frame.width(), frame.height());
+
+    #[cfg(target_os = "windows")]
+    record_pending_move(window, &corner_rect, pending_moves);
+
+    window.native().set_frame(&corner_rect)?;
 
     return Ok(());
   }
@@ -952,6 +959,7 @@ fn reposition_window(
         _ => {
           swp_flags |= SWP_FRAMECHANGED;
 
+          record_pending_move(window, &rect, pending_moves);
           window.native().set_window_pos(z_order, &rect, swp_flags)?;
 
           // When there's a mismatch between the DPI of the monitor and the
@@ -969,6 +977,26 @@ fn reposition_window(
   }
 
   Ok(())
+}
+
+/// Records an asynchronous move of a window to the given outer rect, so
+/// that its move event can be told apart from moves by the app.
+///
+/// See `PendingWindowMoves`.
+#[cfg(target_os = "windows")]
+fn record_pending_move(
+  window: &WindowContainer,
+  rect: &Rect,
+  pending_moves: &mut PendingWindowMoves,
+) {
+  match window.native().frame_with_shadows() {
+    Ok(current_rect) => {
+      pending_moves.record(window.native().id(), rect, &current_rect);
+    }
+    Err(err) => {
+      tracing::warn!("Failed to get window's outer frame: {}", err);
+    }
+  }
 }
 
 /// Shows, hides, or cloaks a window based on the hide method.

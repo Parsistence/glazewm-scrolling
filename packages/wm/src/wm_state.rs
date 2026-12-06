@@ -13,6 +13,8 @@ use wm_platform::{
 #[cfg(target_os = "windows")]
 use wm_platform::{NativeWindowWindowsExt, OpacityValue};
 
+#[cfg(target_os = "windows")]
+use crate::pending_window_moves::PendingWindowMoves;
 use crate::{
   commands::{
     container::set_focused_descendant,
@@ -39,6 +41,10 @@ pub struct WmState {
   pub dispatcher: Dispatcher,
 
   pub pending_sync: PendingSync,
+
+  /// Window moves requested by the WM that haven't been applied yet.
+  #[cfg(target_os = "windows")]
+  pub pending_window_moves: PendingWindowMoves,
 
   /// Name of the most recently focused workspace.
   ///
@@ -98,6 +104,8 @@ impl WmState {
       root_container: RootContainer::new(),
       dispatcher,
       pending_sync: PendingSync::default(),
+      #[cfg(target_os = "windows")]
+      pending_window_moves: PendingWindowMoves::default(),
       prev_effects_window: None,
       recent_workspace_name: None,
       unmanaged_or_minimized_timestamp: None,
