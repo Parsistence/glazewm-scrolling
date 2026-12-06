@@ -145,6 +145,16 @@ window_behavior:
       # Whether to show fullscreen windows as always on top.
       shown_on_top: false
 
+  # Windows that may not pull focus to themselves while off-screen (on a
+  # hidden workspace or scrolled out of view). Focus stays on the current
+  # window instead of switching to them. They also can't be focused via
+  # the taskbar or Alt+Tab while off-screen. Uses the same matching as
+  # `window_rules`.
+  prevent_focus_steal:
+    # Steam Big Picture grabs focus whenever its screensaver closes.
+    - window_process: { equals: 'steamwebhelper' }
+      window_title: { regex: '^Steam Big Picture' }
+
 # Each workspace can set `layout` to the layout it starts with:
 # - 'scrolling' (default): Columns in a horizontally scrolling strip.
 # - 'tiling': Windows share the workspace's space (upstream GlazeWM).

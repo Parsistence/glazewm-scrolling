@@ -261,6 +261,15 @@ pub struct WindowBehaviorConfig {
   /// changes the defaults for when the state change commands, like
   /// `set_floating`, are used without any flags.
   pub state_defaults: WindowStateDefaultsConfig,
+
+  /// Windows that may not pull focus to themselves while off-screen (on a
+  /// hidden workspace or scrolled out of view). When a matching window
+  /// takes focus, the WM refocuses its own focused container instead of
+  /// switching to the window.
+  ///
+  /// This also blocks focusing those windows via the taskbar or Alt+Tab
+  /// while they are off-screen.
+  pub prevent_focus_steal: Vec<WindowMatchConfig>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]

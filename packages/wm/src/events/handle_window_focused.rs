@@ -68,6 +68,17 @@ pub fn handle_window_focused(
 
     info!("Window manually focused: {window}");
 
+    // Off-screen windows that may not steal focus (e.g. Steam Big Picture
+    // after its screensaver closes) get no WM focus. Instead, native focus
+    // is restored to the WM's focused container.
+    if window.display_state() == DisplayState::Hidden
+      && config.prevents_focus_steal(&window)
+    {
+      info!("Preventing focus steal by off-screen window: {window}");
+      state.pending_sync.queue_focus_change();
+      return Ok(());
+    }
+
     // Handle focus events from windows on hidden workspaces. For example,
     // if Discord is forcefully shown by the OS when it's on a hidden
     // workspace, switch focus to Discord's workspace.

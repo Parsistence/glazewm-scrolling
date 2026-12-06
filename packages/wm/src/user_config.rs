@@ -226,64 +226,75 @@ impl UserConfig {
     window: &WindowContainer,
     event: &WindowRuleEvent,
   ) -> Vec<WindowRuleConfig> {
-    let window_title = window.native_properties().title;
-    #[cfg(target_os = "windows")]
-    let window_class = window.native_properties().class_name;
-    let window_process = window.native_properties().process_name;
-
-    let pending_window_rules = self
+    self
       .window_rules_by_event
       .get(event)
       .unwrap_or(&Vec::new())
       .iter()
       .filter(|rule| {
         // Skip if window has already ran the rule.
-        if window.done_window_rules().contains(rule) {
-          return false;
-        }
-
-        // Check if the window matches the rule.
-        rule.match_window.iter().any(|match_config| {
-          let is_process_match = match_config
-            .window_process
-            .as_ref()
-            .is_none_or(|match_type| {
-              // TODO: Temp fix for matching Zebar on both platforms with
-              // the same process name. Consider using lowercase for every
-              // `equals` match type.
-              if window_process == "Zebar" {
-                match_type.is_match("Zebar")
-                  || match_type.is_match("zebar")
-              } else {
-                match_type.is_match(&window_process)
-              }
-            });
-
-          let is_class_match = {
-            #[cfg(target_os = "windows")]
-            {
-              match_config.window_class.as_ref().is_none_or(|match_type| {
-                match_type.is_match(&window_class)
-              })
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-              match_config.window_class.is_none()
-            }
-          };
-
-          let is_title_match = match_config
-            .window_title
-            .as_ref()
-            .is_none_or(|match_type| match_type.is_match(&window_title));
-
-          is_process_match && is_class_match && is_title_match
-        })
+        !window.done_window_rules().contains(rule)
+          && Self::window_matches(window, &rule.match_window)
       })
       .cloned()
-      .collect::<Vec<_>>();
+      .collect::<Vec<_>>()
+  }
 
-    pending_window_rules
+  /// Whether the window is prevented from pulling focus to itself while
+  /// off-screen, per `window_behavior.prevent_focus_steal`.
+  pub fn prevents_focus_steal(&self, window: &WindowContainer) -> bool {
+    Self::window_matches(
+      window,
+      &self.value.window_behavior.prevent_focus_steal,
+    )
+  }
+
+  /// Whether the window matches any of the given match configs.
+  fn window_matches(
+    window: &WindowContainer,
+    match_configs: &[WindowMatchConfig],
+  ) -> bool {
+    let window_title = window.native_properties().title;
+    #[cfg(target_os = "windows")]
+    let window_class = window.native_properties().class_name;
+    let window_process = window.native_properties().process_name;
+
+    match_configs.iter().any(|match_config| {
+      let is_process_match = match_config
+        .window_process
+        .as_ref()
+        .is_none_or(|match_type| {
+          // TODO: Temp fix for matching Zebar on both platforms with the
+          // same process name. Consider using lowercase for every
+          // `equals` match type.
+          if window_process == "Zebar" {
+            match_type.is_match("Zebar") || match_type.is_match("zebar")
+          } else {
+            match_type.is_match(&window_process)
+          }
+        });
+
+      let is_class_match = {
+        #[cfg(target_os = "windows")]
+        {
+          match_config
+            .window_class
+            .as_ref()
+            .is_none_or(|match_type| match_type.is_match(&window_class))
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+          match_config.window_class.is_none()
+        }
+      };
+
+      let is_title_match = match_config
+        .window_title
+        .as_ref()
+        .is_none_or(|match_type| match_type.is_match(&window_title));
+
+      is_process_match && is_class_match && is_title_match
+    })
   }
 
   pub fn inactive_workspace_configs(
@@ -406,7 +417,8 @@ mod tests {
   };
   use wm_platform::{Direction, LengthUnit, LengthValue};
 
-  use super::SAMPLE_CONFIG;
+  use super::{UserConfig, SAMPLE_CONFIG};
+  use crate::models::{TilingWindow, WindowContainer};
 
   #[test]
   fn sample_config_parses_with_scrolling_defaults() {
@@ -467,6 +479,34 @@ mod tests {
         "Duplicate keybinding: {binding:?}"
       );
     }
+  }
+
+  #[test]
+  fn sample_config_prevents_steam_big_picture_focus_steal() {
+    let config = UserConfig::mock();
+    let window = |process: &str, title: &str| -> WindowContainer {
+      TilingWindow::mock()
+        .process_name(process.to_string())
+        .title(title.to_string())
+        .call()
+        .into()
+    };
+
+    assert!(config.prevents_focus_steal(&window(
+      "steamwebhelper",
+      "Steam Big Picture Mode"
+    )));
+    assert!(
+      !config.prevents_focus_steal(&window("steamwebhelper", "Steam"))
+    );
+    assert!(!config
+      .prevents_focus_steal(&window("firefox", "Steam Big Picture Mode")));
+  }
+
+  #[test]
+  fn prevent_focus_steal_defaults_to_empty() {
+    let config: ParsedConfig = serde_yaml::from_str("{}").unwrap();
+    assert_eq!(config.window_behavior.prevent_focus_steal, vec![]);
   }
 
   #[test]
