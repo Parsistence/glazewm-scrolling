@@ -74,6 +74,18 @@ general:
 
 Percentages are relative to the workspace width (the monitor width minus outer gaps). Pixel values such as `'800px'` also work.
 
+### Preventing focus steal
+
+Upstream GlazeWM switches to a window's workspace whenever that window takes focus, even when the app grabbed focus on its own. In this fork, windows listed in `window_behavior.prevent_focus_steal` can't do that while they're off-screen, on a hidden workspace or in a column scrolled out of view. Focus goes back to the window you were using. Matching works like `window_rules`. While off-screen, matched windows also can't be focused from the taskbar or with Alt+Tab. Switch to their workspace instead.
+
+```yaml
+window_behavior:
+  prevent_focus_steal:
+    # Steam Big Picture grabs focus whenever its screensaver closes.
+    - window_process: { equals: 'steamwebhelper' }
+      window_title: { regex: '^Steam Big Picture' }
+```
+
 ## Commands
 
 The default keybindings mostly follow PaperWM's, with the Windows key (`win`) as the modifier. They replace some Windows shortcuts, e.g. `win+r` (Run) and `win+i` (Settings). Workspaces 1-9 are on `alt+1` to `alt+9`, and `win+ctrl+1` to `win+ctrl+9` move the focused window there. On macOS, `win` is the Cmd key, so change the modifier there to keep app shortcuts like Cmd+C.
