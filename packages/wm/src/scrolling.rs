@@ -130,6 +130,27 @@ pub fn clamp_offset(
   offset.clamp(0, (strip_width - viewport_width).max(0))
 }
 
+/// Gets the scroll offset at which the viewport rests, given the offset
+/// that reveals the focused column.
+///
+/// A lone column narrower than the viewport is centered if
+/// `center_single_column` is set, which yields a negative offset.
+/// Otherwise, the offset is clamped to the strip (see [`clamp_offset`]).
+#[must_use]
+pub fn resting_offset(
+  revealed_offset: i32,
+  spans: &[ColumnSpan],
+  viewport_width: i32,
+  center_single_column: bool,
+) -> i32 {
+  match spans {
+    [span] if center_single_column => {
+      offset_to_center(*span, viewport_width)
+    }
+    _ => clamp_offset(revealed_offset, strip_width(spans), viewport_width),
+  }
+}
+
 /// Gets the minimal scroll offset that brings the given span fully into
 /// view, starting from `offset`.
 ///
@@ -465,6 +486,30 @@ mod tests {
     };
 
     assert_eq!(clamp_offset(offset_to_center(span, 1000), 3000, 1000), 0);
+  }
+
+  #[test]
+  fn lone_column_is_centered_when_enabled() {
+    let narrow = ColumnSpan {
+      start: 0,
+      width: 400,
+    };
+    assert_eq!(resting_offset(0, &[narrow], 1000, true), -300);
+    assert_eq!(resting_offset(0, &[narrow], 1000, false), 0);
+
+    // Full-width columns stay aligned to the viewport.
+    let full = ColumnSpan {
+      start: 0,
+      width: 1000,
+    };
+    assert_eq!(resting_offset(0, &[full], 1000, true), 0);
+  }
+
+  #[test]
+  fn multiple_columns_are_clamped_to_strip() {
+    let spans = column_spans(&[0.3, 0.3], 1000, 0);
+    assert_eq!(resting_offset(-200, &spans, 1000, true), 0);
+    assert_eq!(resting_offset(0, &[], 1000, true), 0);
   }
 
   #[test]

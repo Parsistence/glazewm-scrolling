@@ -38,6 +38,7 @@ pub struct WorkspaceDto {
 #[serde(rename_all = "camelCase")]
 pub struct ScrollingStateDto {
   /// Horizontal position of the viewport within the strip (in pixels).
+  /// Negative when a lone column is centered in the viewport.
   pub scroll_offset: i32,
 
   /// Total width of the strip (in pixels).

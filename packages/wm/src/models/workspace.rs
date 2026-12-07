@@ -42,7 +42,8 @@ struct WorkspaceInner {
   scrolling_config: ScrollingConfig,
 
   /// Horizontal scroll position of the viewport within the column strip
-  /// (in pixels). Only used by the scrolling layout.
+  /// (in pixels). Negative when a lone column is centered. Only used by
+  /// the scrolling layout.
   scroll_offset: i32,
 
   /// Sizes that full-width columns are restored to, keyed by column ID.
@@ -422,6 +423,9 @@ impl Workspace {
   /// Scrolls the viewport to reveal the focused column (see
   /// `RevealMode`), and keeps the viewport within the bounds of the strip.
   ///
+  /// A lone column is centered instead, if `center_single_column` is
+  /// enabled.
+  ///
   /// Returns whether the scroll offset changed.
   pub fn update_scroll_offset(
     &self,
@@ -452,10 +456,11 @@ impl Workspace {
       .map(|(_, span)| *span)
       .collect::<Vec<_>>();
 
-    let new_offset = scrolling::clamp_offset(
+    let new_offset = scrolling::resting_offset(
       revealed_offset,
-      scrolling::strip_width(&spans),
+      &spans,
       viewport_width,
+      self.0.borrow().scrolling_config.center_single_column,
     );
 
     self.set_scroll_offset(new_offset);
@@ -654,7 +659,9 @@ impl std::fmt::Display for Workspace {
 
 #[cfg(test)]
 mod tests {
-  use wm_common::{ActiveDrag, TilingDirection, WorkspaceLayout};
+  use wm_common::{
+    ActiveDrag, ScrollingConfig, TilingDirection, WorkspaceLayout,
+  };
   #[cfg(target_os = "windows")]
   use wm_common::{FloatingStateConfig, WindowState};
   use wm_platform::Rect;
@@ -663,7 +670,7 @@ mod tests {
 
   use crate::{
     commands::container::{
-      detach_container, flatten_child_split_containers,
+      attach_container, detach_container, flatten_child_split_containers,
       set_focused_descendant, wrap_in_split_container,
     },
     models::{
@@ -955,6 +962,47 @@ mod tests {
     // Remaining strip exactly fills the viewport, so the offset clamps to
     // zero.
     workspace.update_scroll_offset(RevealMode::Minimal).unwrap();
+    assert_eq!(workspace.scroll_offset(), 0);
+  }
+
+  #[test]
+  fn lone_column_is_centered() {
+    let workspace = scrolling_workspace(vec![window()]);
+    let column = workspace.tiling_children().next().unwrap();
+    let viewport = workspace.to_rect().unwrap();
+
+    assert!(workspace.update_scroll_offset(RevealMode::Minimal).unwrap());
+
+    let rect = column.to_rect().unwrap();
+    assert_eq!(
+      rect.x() - viewport.x(),
+      viewport.x() + viewport.width() - (rect.x() + rect.width())
+    );
+    assert_eq!(
+      workspace.column_visibility(&column).unwrap(),
+      Some(ColumnVisibility::Full)
+    );
+
+    // Adding a second column aligns the strip to the left edge again.
+    attach_container(&window().into(), &workspace.clone().into(), None)
+      .unwrap();
+    assert!(workspace.update_scroll_offset(RevealMode::Minimal).unwrap());
+    assert_eq!(workspace.scroll_offset(), 0);
+  }
+
+  #[test]
+  fn lone_column_is_left_aligned_if_centering_is_disabled() {
+    let workspace = Workspace::mock()
+      .layout(WorkspaceLayout::Scrolling)
+      .scrolling_config(ScrollingConfig {
+        center_single_column: false,
+        ..ScrollingConfig::default()
+      })
+      .tiling_containers(vec![window()])
+      .call();
+    Monitor::mock().workspaces(vec![workspace.clone()]).call();
+
+    assert!(!workspace.update_scroll_offset(RevealMode::Minimal).unwrap());
     assert_eq!(workspace.scroll_offset(), 0);
   }
 

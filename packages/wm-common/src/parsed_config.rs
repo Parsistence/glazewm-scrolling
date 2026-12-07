@@ -139,6 +139,10 @@ pub struct ScrollingConfig {
   /// How columns that are partially outside the viewport are shown.
   pub peek_mode: PeekMode,
 
+  /// Whether a lone column narrower than the viewport is centered, rather
+  /// than aligned to the left edge.
+  pub center_single_column: bool,
+
   /// Animation of the strip when it scrolls.
   pub animation: ScrollAnimationConfig,
 }
@@ -205,6 +209,7 @@ impl Default for ScrollingConfig {
         percentage(1.0),
       ],
       peek_mode: PeekMode::default(),
+      center_single_column: true,
       animation: ScrollAnimationConfig::default(),
     }
   }

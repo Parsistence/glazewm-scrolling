@@ -36,7 +36,7 @@ Switching a workspace between layouts keeps its windows and their order.
 ## How the scrolling layout works
 
 - **Columns.** Each window opens in a new column to the right of the focused one. The column takes `default_column_width` (50% by default) of the workspace width. Columns may extend past the screen.
-- **Scrolling follows focus.** The view scrolls just far enough to show the focused column in full. `focus --direction left|right` moves between columns; at either end of the strip it continues to the adjacent monitor, as in upstream GlazeWM.
+- **Scrolling follows focus.** The view scrolls just far enough to show the focused column in full. A lone column narrower than the screen is centered, as in PaperWM (`center_single_column`). `focus --direction left|right` moves between columns; at either end of the strip it continues to the adjacent monitor, as in upstream GlazeWM.
 - **Stacks.** A column can hold several windows stacked vertically. `consume-into-column` stacks the focused window into the neighbouring column, and `expel-from-column` moves it out into its own column. As in PaperWM, `consume-into-column --from right` (`win+i`) instead pulls the neighbouring window into the focused column, and `expel-from-column --direction right --last` (`win+o`) pushes the column's bottom window out. `focus --direction up|down` moves within a stack, and `move --direction up|down` reorders it.
 - **Moving columns.** `move --direction left|right` swaps the whole focused column with its neighbour.
 - **Widths.** `cycle-column-width` steps the focused column through `column_width_presets`. `resize --width` and `size --width` work on whole columns, relative to the workspace width.
@@ -63,6 +63,9 @@ general:
 
     # How partially visible columns are shown: 'auto', 'preview' or 'hide'.
     peek_mode: 'auto'
+
+    # Whether a lone window is centered rather than aligned to the left.
+    center_single_column: true
 
     # Animation of the strip when it scrolls.
     animation:

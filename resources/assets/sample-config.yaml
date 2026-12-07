@@ -58,6 +58,10 @@ general:
     # - 'hide': Peeking columns are hidden.
     peek_mode: 'auto'
 
+    # Whether a lone window is centered on the screen (as in PaperWM) rather
+    # than aligned to the left edge.
+    center_single_column: true
+
     # Animation of the strip when it scrolls. (Windows-only.)
     animation:
       enabled: true
