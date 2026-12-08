@@ -1,12 +1,18 @@
 use tracing::info;
 use wm_common::{DisplayState, HideMethod};
 use wm_platform::NativeWindow;
+#[cfg(target_os = "windows")]
+use wm_platform::{NativeWindowWindowsExt, WS_VISIBLE};
 
 use crate::{
   commands::window::unmanage_window, traits::WindowGetters,
   user_config::UserConfig, wm_state::WmState,
 };
 
+/// Handles a window being hidden (or cloaked).
+///
+/// Updates the window's display state if the WM hid it, and otherwise
+/// unmanages it.
 pub fn handle_window_hidden(
   native_window: &NativeWindow,
   state: &mut WmState,
@@ -16,6 +22,18 @@ pub fn handle_window_hidden(
 
   if let Some(window) = found_window {
     info!("Window hidden: {window}");
+
+    // The WM only removes `WS_VISIBLE` with `HideMethod::Hide`. With other
+    // hide methods, a window without it was hidden by its app, whatever
+    // its display state (e.g. a console window that its app hides right
+    // after creating it, while the WM is still showing it).
+    #[cfg(target_os = "windows")]
+    if config.value.general.hide_method != HideMethod::Hide
+      && !window.native().has_window_style(WS_VISIBLE)
+    {
+      unmanage_window(window, state)?;
+      return Ok(());
+    }
 
     // Update the display state.
     if config.value.general.hide_method != HideMethod::PlaceInCorner
