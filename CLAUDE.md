@@ -62,6 +62,7 @@ cargo test -p wm <test_name_substr>  # single test
 - Config path: `~/.glzr/glazewm-scrolling/config.yaml`, override with `GLAZEWM_SCROLLING_CONFIG_PATH` env var or `--config` arg. Default config: `resources/assets/sample-config.yaml` (embedded via `include_str!`).
 - `VERSION_NUMBER` env (set in `.cargo/config.toml`, default `0.0.0`) controls displayed version.
 - Formatting: 2-space indent, `max_width = 75`, crate-granular imports grouped std/external/crate (`rustfmt.toml`).
+- Local install (x64 only, not `package.ps1`): `cargo build --locked --release --target x86_64-pc-windows-msvc` with `VERSION_NUMBER` set and WITHOUT `--features ui_access` (unsigned `uiAccess` exes fail to start: "A referral was returned from the server"). Copy the 3 exes to `out/x64-<ver>/`, `wix build -arch x64 -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -out out/glazewm-scrolling-<ver>-x64.msi resources/wix/standalone.wxs resources/wix/standalone-ui.wxs -d VERSION_NUMBER=<ver> -d EXE_DIR=out/x64-<ver>`. Always bump the version (same-version MSI leaves old files). Install: `glazewm-scrolling command wm-exit`, elevated `msiexec /i <msi> /qn` (UAC prompt; log path must be writable, e.g. `$env:TEMP`), then start `C:\Program Files\glzr.io\GlazeWM Scrolling\glazewm.exe`.
 
 </commands>
 
@@ -92,6 +93,9 @@ cargo test -p wm <test_name_substr>  # single test
 - Scrolling commands: `commands/scrolling/` (`scroll`, `consume-into-column [--from]`, `expel-from-column [--last]`, `cycle-column-width`, `toggle-column-full-width`, `center-column`, `focus/move --column first|last`, `set-layout`, `toggle-layout`). `move left/right` swaps whole columns. `center-column` queues `pending_sync.queue_workspace_to_center`; `update_scroll_offsets` then uses `RevealMode::Centered` once (later minimal reveals keep it).
 
 **Hiding windows.** Windows on non-displayed workspaces are hidden by `reposition_window` in `platform_sync.rs` — moved to a monitor "hide corner" (`HideCorner`, leaving a `VISIBLE_SLIVER`) or cloaked (Windows), per `HideMethod` config. `DisplayState` (Shown/Showing/Hiding/Hidden) tracks transitions so resulting platform events can be ignored.
+
+- The WM only shows windows it hid itself: never set `WS_VISIBLE` on a `DisplayState::Shown` window (`set_visibility`, shutdown cleanup) or as a side effect (`set_z_order` has no `SWP_SHOWWINDOW`). Otherwise windows their app hides right after creating them (e.g. Google Drive's log console) are re-shown, and their hide event looks stale.
+- The WM removes `WS_VISIBLE` only with `HideMethod::Hide`. With other hide methods, a hidden event for a window without `WS_VISIBLE` means its app hid it: `handle_window_hidden` unmanages it in any `DisplayState`.
 
 **Tests.** Mock builders for models live in `packages/wm/src/test_utils.rs` (uses `bon` builders, mock monitor 1680x1050) and `packages/wm-platform/src/test_utils.rs`.
 
