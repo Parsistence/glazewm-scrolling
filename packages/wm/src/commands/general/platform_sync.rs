@@ -696,9 +696,8 @@ fn redraw_containers(
     //
     // Windows that are hidden by the WM are skipped (e.g. scrolled-out
     // columns, or windows of an animating strip). Setting their z-order
-    // would show them again (`SWP_SHOWWINDOW` uncloaks them) and raise
-    // them above the scroll animation's previews. Their z-order is set
-    // when they're redrawn to be shown.
+    // would raise them above the scroll animation's previews. Their
+    // z-order is set when they're redrawn to be shown.
     //
     // NOTE: macOS doesn't have a robust public API for setting the z-order
     // of a window. See `NativeWindow::raise` for more details.
@@ -1003,6 +1002,11 @@ fn record_pending_move(
 ///
 /// Scrolled-out windows are always cloaked (and otherwise shown). The
 /// order of calls avoids the window briefly flashing into view.
+///
+/// Windows that are already `DisplayState::Shown` are not shown again,
+/// since the WM hasn't hidden them. If such a window isn't visible, its
+/// app hid it, and showing it would undo that (e.g. a console window
+/// that its app hides right after creating it).
 #[cfg(target_os = "windows")]
 fn set_visibility(
   window: &WindowContainer,
@@ -1017,7 +1021,9 @@ fn set_visibility(
     window.native().show()?;
   } else {
     if is_visible {
-      window.native().show()?;
+      if window.display_state() != DisplayState::Shown {
+        window.native().show()?;
+      }
     } else {
       window.native().hide()?;
     }
