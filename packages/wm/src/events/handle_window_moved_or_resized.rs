@@ -10,7 +10,7 @@ use wm_platform::{LengthValue, MouseButton, RectDelta};
 use wm_platform::{NativeWindow, Rect};
 
 #[cfg(target_os = "windows")]
-use crate::pending_window_moves::MoveEcho;
+use crate::pending_window_moves::{is_frameless, MoveEcho};
 use crate::{
   commands::{
     container::{flatten_split_container, move_container_within_tree},
@@ -18,7 +18,6 @@ use crate::{
   },
   events::handle_window_moved_or_resized_end,
   models::{Monitor, NonTilingWindow, WindowContainer},
-  scrolling::ColumnVisibility,
   traits::{CommonGetters, WindowGetters},
   user_config::UserConfig,
   wm_state::WmState,
@@ -79,12 +78,34 @@ pub fn handle_window_moved_or_resized(
     let old_is_maximized = window.native_properties().is_maximized;
     let is_maximized = try_warn!(window.native().is_maximized());
 
+    // Whether the app entered fullscreen, but a move that the WM requested
+    // before was applied afterwards. The window is then never seen at its
+    // fullscreen position.
+    #[cfg(target_os = "windows")]
+    let is_overridden_fullscreen = !is_interactive_start
+      && !matches!(
+        window.state(),
+        WindowState::Fullscreen(_) | WindowState::Minimized
+      )
+      && try_warn!(is_frameless(&window.native()))
+      && state.pending_window_moves.take_overridden_fullscreen(
+        window.native().id(),
+        &try_warn!(window.native().frame_with_shadows()),
+      );
+    #[cfg(target_os = "macos")]
+    let is_overridden_fullscreen = false;
+
+    if is_overridden_fullscreen {
+      tracing::info!("Restoring overridden fullscreen: {window}");
+    }
+
     // Ignore duplicate move/resize events. Window position changes can
     // trigger multiple events. For example, restoring from maximized can
     // trigger as many as 4 identical events on Windows.
     if old_frame_position == frame_position
       && old_is_maximized == is_maximized
       && !is_interactive_start
+      && !is_overridden_fullscreen
     {
       return Ok(());
     }
@@ -126,7 +147,7 @@ pub fn handle_window_moved_or_resized(
         .pending_window_moves
         .take_echo(window.native().id(), &outer_frame);
 
-      if echo == MoveEcho::Stale {
+      if echo == MoveEcho::Stale && !is_overridden_fullscreen {
         tracing::info!("Ignoring outdated move of window: {window}");
         return Ok(());
       }
@@ -249,21 +270,15 @@ pub fn handle_window_moved_or_resized(
     // Columns of scrolling workspaces that aren't fully within the
     // viewport can extend onto other monitors. These shouldn't be mistaken
     // for windows entering fullscreen on those monitors.
-    let is_outside_viewport = match &window {
-      WindowContainer::TilingWindow(tiling_window) => tiling_window
-        .scrolling_workspace()
-        .is_some_and(|workspace| {
-          workspace
-            .column_of(&window.clone().into())
-            .and_then(|column| {
-              workspace.column_visibility(&column).ok().flatten()
-            })
-            .is_some_and(|visibility| visibility != ColumnVisibility::Full)
-        }),
-      WindowContainer::NonTilingWindow(_) => false,
-    };
+    let is_outside_viewport = window
+      .workspace()
+      .is_some_and(|workspace| workspace.is_outside_viewport(&window));
 
-    let should_fullscreen = !is_outside_viewport && {
+    let should_fullscreen = if is_overridden_fullscreen {
+      true
+    } else if is_outside_viewport {
+      false
+    } else {
       let workspace = nearest_monitor
         .displayed_workspace()
         .context("No workspace.")?;

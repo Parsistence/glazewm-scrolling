@@ -8,17 +8,29 @@
 //! WM's move to its initial tiling position only after entering
 //! fullscreen. The resulting move event must not be mistaken for the app
 //! exiting fullscreen.
+//!
+//! Move events don't include the window's position, so if the WM's move is
+//! applied before the WM handles the event of the app entering fullscreen,
+//! the fullscreen position is never seen. This is instead detected by the
+//! window having lost its frame since the move was requested.
 
 use std::{
   collections::{HashMap, VecDeque},
   time::{Duration, Instant},
 };
 
-use wm_platform::{Rect, WindowId};
+use wm_platform::{
+  NativeWindow, NativeWindowWindowsExt, Rect, WindowId, WS_CAPTION,
+};
 
 /// Duration after which a requested move is assumed to have been applied
 /// or discarded, even if no matching move event was received.
 const MOVE_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// Whether a window has neither a title bar nor a resize border.
+pub fn is_frameless(window: &NativeWindow) -> wm_platform::Result<bool> {
+  Ok(!window.has_window_style(WS_CAPTION) && !window.is_resizable()?)
+}
 
 /// Classification of a window's position against the WM's requested
 /// moves.
@@ -51,6 +63,13 @@ struct PendingMove {
 #[derive(Debug, Default)]
 pub struct PendingWindowMoves {
   moves: HashMap<WindowId, VecDeque<PendingMove>>,
+
+  /// Latest move of each window, if it had a frame (i.e. title bar or
+  /// resize border) when the move was requested.
+  ///
+  /// Unlike `moves`, this includes moves to the window's current rect,
+  /// since these also override an app entering fullscreen.
+  framed_moves: HashMap<WindowId, PendingMove>,
 }
 
 impl PendingWindowMoves {
@@ -79,9 +98,83 @@ impl PendingWindowMoves {
     self.take_echo_at(window_id, rect, Instant::now())
   }
 
+  /// Records that a window had a frame when it was requested to be moved
+  /// to the given outer rect.
+  ///
+  /// See [`PendingWindowMoves::take_overridden_fullscreen`].
+  pub fn record_framed(&mut self, window_id: WindowId, rect: &Rect) {
+    self.record_framed_at(window_id, rect, Instant::now());
+  }
+
+  /// Whether a frameless window at the given outer rect entered fullscreen
+  /// on its own, but was moved back by a move the WM requested before.
+  ///
+  /// Apps remove their window's frame when entering fullscreen. So if the
+  /// window had a frame when the move was requested, but has none now that
+  /// the move is applied, the app entered fullscreen in between.
+  ///
+  /// Consumes the recorded move if it matches.
+  pub fn take_overridden_fullscreen(
+    &mut self,
+    window_id: WindowId,
+    rect: &Rect,
+  ) -> bool {
+    self.take_overridden_fullscreen_at(window_id, rect, Instant::now())
+  }
+
+  /// Whether the WM has requested a move of the window to the given outer
+  /// rect that hasn't been handled yet.
+  pub fn is_pending(&self, window_id: WindowId, rect: &Rect) -> bool {
+    self
+      .moves
+      .get(&window_id)
+      .is_some_and(|moves| moves.iter().any(|m| m.rect == *rect))
+  }
+
   /// Removes all pending moves of a window (e.g. once it's unmanaged).
   pub fn remove(&mut self, window_id: WindowId) {
     self.moves.remove(&window_id);
+    self.framed_moves.remove(&window_id);
+  }
+
+  /// Implements [`PendingWindowMoves::record_framed`] at a given time.
+  fn record_framed_at(
+    &mut self,
+    window_id: WindowId,
+    rect: &Rect,
+    now: Instant,
+  ) {
+    self.remove_expired(now);
+
+    self.framed_moves.insert(
+      window_id,
+      PendingMove {
+        rect: rect.clone(),
+        requested_at: now,
+      },
+    );
+  }
+
+  /// Implements [`PendingWindowMoves::take_overridden_fullscreen`] at a
+  /// given time.
+  fn take_overridden_fullscreen_at(
+    &mut self,
+    window_id: WindowId,
+    rect: &Rect,
+    now: Instant,
+  ) -> bool {
+    self.remove_expired(now);
+
+    let is_match = self
+      .framed_moves
+      .get(&window_id)
+      .is_some_and(|framed_move| framed_move.rect == *rect);
+
+    if is_match {
+      self.framed_moves.remove(&window_id);
+    }
+
+    is_match
   }
 
   /// Implements [`PendingWindowMoves::record`] at a given time.
@@ -156,6 +249,10 @@ impl PendingWindowMoves {
       });
 
       !moves.is_empty()
+    });
+
+    self.framed_moves.retain(|_, framed_move| {
+      now.duration_since(framed_move.requested_at) < MOVE_TIMEOUT
     });
   }
 }
@@ -250,6 +347,43 @@ mod tests {
     moves.record_at(WINDOW, &rect(2), &rect(2), now);
 
     assert_eq!(moves.take_echo_at(WINDOW, &rect(1), now), MoveEcho::Stale);
+  }
+
+  #[test]
+  fn framed_move_detects_overridden_fullscreen_once() {
+    let mut moves = PendingWindowMoves::default();
+    let now = Instant::now();
+    moves.record_framed_at(WINDOW, &rect(1), now);
+
+    // Not at the requested rect, so the move hasn't been applied.
+    assert!(!moves.take_overridden_fullscreen_at(WINDOW, &rect(2), now));
+    assert!(moves.take_overridden_fullscreen_at(WINDOW, &rect(1), now));
+    assert!(!moves.take_overridden_fullscreen_at(WINDOW, &rect(1), now));
+  }
+
+  #[test]
+  fn framed_move_is_superseded_and_expires() {
+    let mut moves = PendingWindowMoves::default();
+    let now = Instant::now();
+    moves.record_framed_at(WINDOW, &rect(1), now);
+    moves.record_framed_at(WINDOW, &rect(2), now);
+    assert!(!moves.take_overridden_fullscreen_at(WINDOW, &rect(1), now));
+
+    let later = now + MOVE_TIMEOUT;
+    assert!(!moves.take_overridden_fullscreen_at(WINDOW, &rect(2), later));
+  }
+
+  #[test]
+  fn pending_rects_are_tracked_until_handled() {
+    let mut moves = PendingWindowMoves::default();
+    let now = Instant::now();
+    moves.record_at(WINDOW, &rect(1), &rect(0), now);
+
+    assert!(moves.is_pending(WINDOW, &rect(1)));
+    assert!(!moves.is_pending(WINDOW, &rect(0)));
+
+    moves.take_echo_at(WINDOW, &rect(1), now);
+    assert!(!moves.is_pending(WINDOW, &rect(1)));
   }
 
   #[test]

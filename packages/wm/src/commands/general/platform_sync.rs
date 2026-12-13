@@ -15,7 +15,7 @@ use wm_platform::{CornerStyle, OpacityValue};
 use wm_platform::{Rect, SlideRequest, SlideTarget, WindowZOrder};
 
 #[cfg(target_os = "windows")]
-use crate::pending_window_moves::PendingWindowMoves;
+use crate::pending_window_moves::{is_frameless, PendingWindowMoves};
 use crate::{
   models::{Container, WindowContainer, Workspace},
   scrolling::{self, ColumnVisibility, PeekDecision, RevealMode},
@@ -829,7 +829,7 @@ fn redraw_containers(
 /// visible in the taskbar. Those in columns outside the viewport
 /// (`is_parked`) are also moved within the viewport, so that they stay
 /// on-screen if the WM exits without restoring them.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn reposition_window(
   window: &WindowContainer,
   hide_corner: HideCorner,
@@ -958,7 +958,24 @@ fn reposition_window(
         _ => {
           swp_flags |= SWP_FRAMECHANGED;
 
+          // Moving the window would undo the app entering fullscreen. Its
+          // state is updated once the corresponding event is handled.
+          if has_unhandled_fullscreen(window, pending_moves)? {
+            tracing::info!("Skipping move of fullscreen window: {window}");
+            return set_visibility(
+              window,
+              is_visible,
+              is_scrolled_out,
+              config,
+            );
+          }
+
           record_pending_move(window, &rect, pending_moves);
+
+          if !is_frameless(&window.native())? {
+            pending_moves.record_framed(window.native().id(), &rect);
+          }
+
           window.native().set_window_pos(z_order, &rect, swp_flags)?;
 
           // When there's a mismatch between the DPI of the monitor and the
@@ -976,6 +993,49 @@ fn reposition_window(
   }
 
   Ok(())
+}
+
+/// Whether an app has made its window fullscreen without the WM having
+/// handled the resulting move event yet.
+///
+/// Always `false` for windows that wouldn't become fullscreen once the
+/// event is handled (e.g. in columns that aren't fully in view).
+#[cfg(target_os = "windows")]
+fn has_unhandled_fullscreen(
+  window: &WindowContainer,
+  pending_moves: &PendingWindowMoves,
+) -> anyhow::Result<bool> {
+  if matches!(
+    window.state(),
+    WindowState::Fullscreen(_) | WindowState::Minimized
+  ) {
+    return Ok(false);
+  }
+
+  let frame = window.native().frame()?;
+
+  // The cached frame is updated when handling move events, so there's no
+  // unhandled event if it's up-to-date.
+  if frame == window.native_properties().frame {
+    return Ok(false);
+  }
+
+  let workspace = window.workspace().context("No workspace.")?;
+  let covers_workspace = frame
+    .apply_delta(&window.border_delta().inverse(), None)
+    .inset(1)
+    .contains_rect(&workspace.max_workspace_rect()?);
+
+  if !covers_workspace
+    || !workspace.is_displayed()
+    || workspace.is_outside_viewport(window)
+  {
+    return Ok(false);
+  }
+
+  // Ignore if it was the WM that moved the window there.
+  let outer_frame = window.native().frame_with_shadows()?;
+  Ok(!pending_moves.is_pending(window.native().id(), &outer_frame))
 }
 
 /// Records an asynchronous move of a window to the given outer rect, so

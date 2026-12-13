@@ -380,6 +380,20 @@ impl Workspace {
     )
   }
 
+  /// Whether a window is in a column that isn't fully within the viewport.
+  ///
+  /// Such columns can extend onto other monitors, so their windows
+  /// shouldn't be mistaken for windows entering fullscreen there. Always
+  /// `false` for non-tiling windows and in non-scrolling workspaces.
+  pub fn is_outside_viewport(&self, window: &WindowContainer) -> bool {
+    self.is_scrolling()
+      && window.is_tiling_window()
+      && self
+        .column_of(&window.clone().into())
+        .and_then(|column| self.column_visibility(&column).ok().flatten())
+        .is_some_and(|visibility| visibility != ColumnVisibility::Full)
+  }
+
   /// Moves a rect of a column that lies outside the viewport into the
   /// viewport. See [`scrolling::parked_x`].
   pub fn parked_column_rect(
@@ -1004,6 +1018,25 @@ mod tests {
 
     assert!(!workspace.update_scroll_offset(RevealMode::Minimal).unwrap());
     assert_eq!(workspace.scroll_offset(), 0);
+  }
+
+  #[test]
+  fn detects_windows_outside_viewport() {
+    let workspace =
+      scrolling_workspace(vec![window(), window(), window()]);
+
+    let is_outside = workspace
+      .tiling_children()
+      .inspect(|column| column.set_tiling_size(0.5))
+      .collect::<Vec<_>>()
+      .into_iter()
+      .map(|column| {
+        workspace
+          .is_outside_viewport(&column.as_window_container().unwrap())
+      })
+      .collect::<Vec<_>>();
+
+    assert_eq!(is_outside, vec![false, false, true]);
   }
 
   #[test]
