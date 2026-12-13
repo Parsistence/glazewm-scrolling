@@ -97,6 +97,8 @@ cargo test -p wm <test_name_substr>  # single test
 - The WM only shows windows it hid itself: never set `WS_VISIBLE` on a `DisplayState::Shown` window (`set_visibility`, shutdown cleanup) or as a side effect (`set_z_order` has no `SWP_SHOWWINDOW`). Otherwise windows their app hides right after creating them (e.g. Google Drive's log console) are re-shown, and their hide event looks stale.
 - The WM removes `WS_VISIBLE` only with `HideMethod::Hide`. With other hide methods, a hidden event for a window without `WS_VISIBLE` means its app hid it: `handle_window_hidden` unmanages it in any `DisplayState`.
 
+**Async moves vs. app fullscreen (Windows).** The WM's moves are async and move events carry no position (handlers read the current frame), so a WM move can undo an app's own fullscreen before it's seen (e.g. Steam Big Picture opening next to a column). `pending_window_moves.rs` covers: outdated moves (`MoveEcho::Stale`), unhandled fullscreen before a move (`has_unhandled_fullscreen`, move skipped), and fullscreen overridden by a move in flight (`take_overridden_fullscreen`: window lost its frame since the request).
+
 **Tests.** Mock builders for models live in `packages/wm/src/test_utils.rs` (uses `bon` builders, mock monitor 1680x1050) and `packages/wm-platform/src/test_utils.rs`.
 
 </architecture>
