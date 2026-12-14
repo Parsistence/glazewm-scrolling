@@ -174,7 +174,7 @@ impl CommandPalette {
     window.show(PaletteRequest {
       items: entries.iter().map(palette_item).collect(),
       filter: palette_filter(&entries),
-      placeholder: "Search commands".to_string(),
+      placeholder: "Search commands or keybindings".to_string(),
       display_rect,
       scale_factor,
     })?;
@@ -332,6 +332,13 @@ fn palette_filter(entries: &[PaletteEntry]) -> PaletteFilter {
         .iter()
         .map(InvokeCommand::name)
         .collect(),
+      bindings: entry
+        .bindings
+        .iter()
+        .map(|binding| {
+          binding.keys().iter().copied().map(key_names).collect()
+        })
+        .collect(),
     })
     .collect::<Vec<_>>();
 
@@ -344,41 +351,204 @@ struct SearchTarget {
   title: Vec<char>,
 
   command_names: Vec<&'static str>,
+
+  /// Names of each key of each keybinding (see [`key_names`]).
+  bindings: Vec<Vec<Vec<String>>>,
 }
 
-/// Finds the targets that match all words in the query, best match first.
-/// Equally good matches keep their order.
+/// Score of a keybinding that consists of exactly the searched keys.
+/// Higher than any score for matching text.
+const EXACT_BINDING_SCORE: u32 = u32::MAX;
+
+/// Score of a keybinding that has other keys besides the searched ones.
+/// Lower than any score for matching text, since key names are also words
+/// to search for (e.g. "left", or "win" while typing "window").
+const PARTIAL_BINDING_SCORE: u32 = 0;
+
+/// Finds the targets whose text or keybindings match the query, best match
+/// first. Equally good matches keep their order.
 fn search(targets: &[SearchTarget], query: &str) -> Vec<PaletteMatch> {
   let words = query
     .split_whitespace()
     .map(normalized_chars)
     .collect::<Vec<_>>();
+  let key_query = KeyQuery::new(query);
 
   let mut matches = targets
     .iter()
     .enumerate()
     .filter_map(|(item_index, target)| {
-      let mut total_score = 0;
-      let mut highlighted = BTreeSet::new();
+      let text_match = match_text(target, &words);
+      let binding_match = key_query.match_bindings(&target.bindings);
 
-      for word in &words {
-        let (score, positions) = match_word(target, word)?;
-        total_score += score;
-        highlighted.extend(positions);
-      }
+      let score = text_match
+        .as_ref()
+        .map(|(score, _)| *score)
+        .max(binding_match.as_ref().map(|(score, _)| *score))?;
 
       let matched = PaletteMatch {
         item_index,
-        highlighted_chars: highlighted.into_iter().collect(),
+        highlighted_chars: text_match.unwrap_or_default().1,
+        highlighted_shortcuts: binding_match.unwrap_or_default().1,
       };
 
-      Some((total_score, matched))
+      Some((score, matched))
     })
     .collect::<Vec<_>>();
 
   // This sort is stable.
   matches.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
   matches.into_iter().map(|(_, matched)| matched).collect()
+}
+
+/// Matches all words of the search query against a target's title and
+/// command names.
+///
+/// Returns the total score and the indices of the matched title
+/// characters, or `None` if any of the words don't match.
+fn match_text(
+  target: &SearchTarget,
+  words: &[Vec<char>],
+) -> Option<(u32, Vec<usize>)> {
+  let mut total_score = 0;
+  let mut highlighted = BTreeSet::new();
+
+  for word in words {
+    let (score, positions) = match_word(target, word)?;
+    total_score += score;
+    highlighted.extend(positions);
+  }
+
+  Some((total_score, highlighted.into_iter().collect()))
+}
+
+/// A search query interpreted as the keys of a keybinding, separated by
+/// `+` or spaces (e.g. `win+r` or `win r`).
+struct KeyQuery {
+  /// Normalized names of the searched keys.
+  keys: Vec<String>,
+
+  /// Whether the last key may be incomplete (e.g. `win+pag`). Only the
+  /// case when using `+`, since it's otherwise likely to be a regular
+  /// word.
+  allows_prefix: bool,
+}
+
+impl KeyQuery {
+  /// Parses the search query.
+  fn new(query: &str) -> Self {
+    let query = query.trim();
+    let has_separator = query.contains('+');
+
+    let mut keys = if has_separator {
+      query.split('+').map(normalized_key_name).collect()
+    } else {
+      query
+        .split_whitespace()
+        .map(normalized_key_name)
+        .collect::<Vec<_>>()
+    };
+    keys.retain(|key| !key.is_empty());
+
+    // The last `+` is the key itself in e.g. `win++`.
+    let is_plus_key = query
+      .strip_suffix('+')
+      .is_some_and(|rest| rest.trim_end().ends_with('+'));
+
+    if is_plus_key {
+      keys.push("plus".to_string());
+    }
+
+    Self {
+      keys,
+      allows_prefix: has_separator,
+    }
+  }
+
+  /// Finds the keybindings that contain all searched keys, in any order.
+  ///
+  /// Returns the score of the best one and the indices of all of them, or
+  /// `None` if there are none.
+  fn match_bindings(
+    &self,
+    bindings: &[Vec<Vec<String>>],
+  ) -> Option<(u32, Vec<usize>)> {
+    let matches = bindings
+      .iter()
+      .enumerate()
+      .filter_map(|(index, binding)| {
+        Some((self.match_binding(binding)?, index))
+      })
+      .collect::<Vec<_>>();
+
+    let best_score = matches.iter().map(|(score, _)| *score).max()?;
+    let indices = matches
+      .into_iter()
+      .filter(|(score, _)| *score == best_score)
+      .map(|(_, index)| index)
+      .collect();
+
+    Some((best_score, indices))
+  }
+
+  /// Gets the score of a keybinding, or `None` if it doesn't contain all
+  /// searched keys.
+  fn match_binding(&self, binding: &[Vec<String>]) -> Option<u32> {
+    let (last_key, other_keys) = self.keys.split_last()?;
+
+    let has_key =
+      |key: &String| binding.iter().any(|names| names.contains(key));
+    let has_prefix = || {
+      binding
+        .iter()
+        .flatten()
+        .any(|name| name.starts_with(last_key.as_str()))
+    };
+
+    if !other_keys.iter().all(has_key) {
+      return None;
+    }
+
+    if has_key(last_key) {
+      Some(if binding.len() == self.keys.len() {
+        EXACT_BINDING_SCORE
+      } else {
+        PARTIAL_BINDING_SCORE
+      })
+    } else {
+      (self.allows_prefix && has_prefix()).then_some(PARTIAL_BINDING_SCORE)
+    }
+  }
+}
+
+/// Gets the normalized names that a key can be searched by: its names in
+/// the user config, its label in the palette, and common alternatives.
+fn key_names(key: Key) -> Vec<String> {
+  let alternatives: &[&str] = match key {
+    Key::Win => &["windows", "super"],
+    Key::OemPlus => &["plus"],
+    Key::OemMinus => &["minus"],
+    _ => &[],
+  };
+
+  key
+    .all_aliases()
+    .unwrap_or_default()
+    .iter()
+    .chain(alternatives)
+    .map(|name| normalized_key_name(name))
+    .chain([normalized_key_name(&key.label())])
+    .collect()
+}
+
+/// Normalizes the name of a key, so that e.g. `Page Down`, `page_down` and
+/// `pagedown` are the same.
+fn normalized_key_name(name: &str) -> String {
+  name
+    .chars()
+    .filter(|character| !character.is_whitespace() && *character != '_')
+    .flat_map(char::to_lowercase)
+    .collect()
 }
 
 /// Matches a word of the search query against a target.
@@ -598,6 +768,7 @@ keybindings:
     let targets = [SearchTarget {
       title: normalized_chars("Focus left"),
       command_names: vec!["focus"],
+      bindings: Vec::new(),
     }];
 
     let highlighted = |query: &str| {
@@ -610,6 +781,91 @@ keybindings:
     assert_eq!(highlighted("le fo"), Some(vec![0, 1, 6, 7]));
     assert_eq!(highlighted("fl"), Some(vec![0, 6]));
     assert_eq!(highlighted(""), Some(vec![]));
+  }
+
+  #[test]
+  fn search_finds_commands_by_keybinding() {
+    let entries = palette_entries(&config(
+      r"
+keybindings:
+  - commands: ['toggle-fullscreen']
+    bindings: ['win+shift+r']
+  - commands: ['cycle-column-width']
+    bindings: ['win+r']
+  - commands: ['resize --width +2%']
+    bindings: ['win+oem_plus']
+  - commands: ['focus --next-active-workspace']
+    bindings: ['alt+n', 'win+page_down']
+",
+    ));
+
+    // The exact keybinding comes first, also if other commands' titles
+    // match (here, 'r' and 'win' as in 'Resize window').
+    for query in ["win+r", "WIN + R", "win r", "r+win", "windows r"] {
+      assert_eq!(
+        search_titles(&entries, query)[0],
+        "Cycle column width",
+        "{query}"
+      );
+    }
+
+    // Incomplete keybindings, and ones with additional modifiers.
+    assert_eq!(
+      search_titles(&entries, "win+r"),
+      ["Cycle column width", "Toggle fullscreen window"]
+    );
+    assert_eq!(search_titles(&entries, "win+").len(), 4);
+
+    for query in ["win+pag", "win+page down", "win+page_down"] {
+      assert_eq!(
+        search_titles(&entries, query),
+        ["Focus next active workspace"],
+        "{query}"
+      );
+    }
+
+    for query in ["win++", "win + +", "win+plus"] {
+      assert_eq!(
+        search_titles(&entries, query),
+        ["Resize window: increase width by 2%"],
+        "{query}"
+      );
+    }
+
+    assert_eq!(search_titles(&entries, "win+q").len(), 0);
+  }
+
+  #[test]
+  fn search_highlights_matched_keybinding() {
+    let entries = palette_entries(&config(
+      r"
+keybindings:
+  - commands: ['close']
+    bindings: ['alt+q', 'win+w']
+",
+    ));
+
+    let matches = palette_filter(&entries)("win+w");
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].highlighted_shortcuts, [1]);
+    assert_eq!(matches[0].highlighted_chars.len(), 0);
+  }
+
+  #[test]
+  fn key_names_rank_below_matching_titles() {
+    let entries = palette_entries(&config(
+      r"
+keybindings:
+  - commands: ['wm-redraw']
+    bindings: ['win+left']
+  - commands: ['focus --direction left']
+    bindings: ['alt+h']
+",
+    ));
+
+    let titles = search_titles(&entries, "left");
+    let position = |title: &str| titles.iter().position(|t| t == title);
+    assert!(position("Focus left") < position("Redraw all windows"));
   }
 
   #[test]

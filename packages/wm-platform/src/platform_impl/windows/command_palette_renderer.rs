@@ -340,9 +340,12 @@ impl PaletteRenderer {
     // right.
     let mut right = width - layout::PADDING;
 
-    for shortcut in item.shortcuts.iter().rev() {
+    for (index, shortcut) in item.shortcuts.iter().enumerate().rev() {
+      let is_highlighted = matched.highlighted_shortcuts.contains(&index);
+
       for key in shortcut.iter().rev() {
-        right = self.draw_key(key, right, top, theme)? - layout::KEY_GAP;
+        right = self.draw_key(key, is_highlighted, right, top, theme)?
+          - layout::KEY_GAP;
       }
 
       right -= layout::SHORTCUT_GAP - layout::KEY_GAP;
@@ -381,10 +384,17 @@ impl PaletteRenderer {
   unsafe fn draw_key(
     &self,
     key: &str,
+    is_highlighted: bool,
     right: f32,
     row_top: f32,
     theme: &PaletteTheme,
   ) -> crate::Result<f32> {
+    let (text_color, border_color) = if is_highlighted {
+      (&theme.highlighted_text, &theme.highlighted_text)
+    } else {
+      (&theme.text, &theme.key_border)
+    };
+
     // Keys aren't trimmed, so their maximum width only has to be large
     // enough.
     let text = self.text_layout(
@@ -421,7 +431,7 @@ impl PaletteRenderer {
     );
     self.target.DrawRoundedRectangle(
       &raw const outline,
-      &self.brush(&theme.key_border)?,
+      &self.brush(border_color)?,
       1.0,
       None,
     );
@@ -430,7 +440,7 @@ impl PaletteRenderer {
       &text,
       left + (key_width - metrics.width) / 2.0,
       top,
-      &self.brush(&theme.text)?,
+      &self.brush(text_color)?,
     );
 
     Ok(left)

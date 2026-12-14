@@ -20,6 +20,9 @@ pub struct PaletteMatch {
 
   /// Indices of the title's characters to highlight, in ascending order.
   pub highlighted_chars: Vec<usize>,
+
+  /// Indices of the shortcuts in [`PaletteItem::shortcuts`] to highlight.
+  pub highlighted_shortcuts: Vec<usize>,
 }
 
 /// Finds the items matching a search query, best match first.

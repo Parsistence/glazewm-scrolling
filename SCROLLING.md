@@ -117,6 +117,8 @@ Commands can also be run from the CLI, e.g. `glazewm-scrolling command toggle-la
 
 It lists every command bound in your config, followed by common commands without a keybinding, including focusing and moving windows to each workspace. Commands that you picked since GlazeWM Scrolling started come first. A search can also be the initials of a command ("ccw" finds "Cycle column width") or part of its name in the config ("consume").
 
+To find out what a keybinding does, search for its keys, e.g. `win+r` or `win r`. The command with exactly that keybinding comes first, followed by ones with additional keys.
+
 Configs created before this was added need the keybinding:
 
 ```yaml
