@@ -99,7 +99,9 @@ cargo test -p wm <test_name_substr>  # single test
 
 **Async moves vs. app fullscreen (Windows).** The WM's moves are async and move events carry no position (handlers read the current frame), so a WM move can undo an app's own fullscreen before it's seen (e.g. Steam Big Picture opening next to a column). `pending_window_moves.rs` covers: outdated moves (`MoveEcho::Stale`), unhandled fullscreen before a move (`has_unhandled_fullscreen`, move skipped), and fullscreen overridden by a move in flight (`take_overridden_fullscreen`: window lost its frame since the request).
 
-**Tests.** Mock builders for models live in `packages/wm/src/test_utils.rs` (uses `bon` builders, mock monitor 1680x1050) and `packages/wm-platform/src/test_utils.rs`.
+**Minimized windows (Windows).** `WindowState::Minimized` is only set once a window is natively minimized, so `platform_sync` never minimizes windows. A `Minimized` window that isn't natively minimized was just restored and its event is still queued; minimizing it would undo the restore (fullscreen games change the display mode when refocused, which redraws everything before that event: Stardew Valley minimize loop).
+
+**Tests.** Mock builders for models live in `packages/wm/src/test_utils.rs` (uses `bon` builders, mock monitor 1680x1050) and `packages/wm-platform/src/test_utils.rs` (incl. `TestNativeWindow`: a real, invisible window; Windows only).
 
 </architecture>
 
