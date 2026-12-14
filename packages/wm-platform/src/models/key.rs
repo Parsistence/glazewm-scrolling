@@ -251,6 +251,94 @@ impl Key {
       }
     }
   }
+
+  /// Gets a label for showing the key to the user, similar to what's
+  /// printed on the key (e.g. `Page Down` or `/`).
+  ///
+  /// # Platform-specific
+  ///
+  /// - **Windows**: Labels of OEM keys are based on the current keyboard
+  ///   layout.
+  /// - **macOS**: Labels of OEM keys are based on the US keyboard layout.
+  #[must_use]
+  pub fn label(&self) -> String {
+    let label = match self {
+      Key::OemSemicolon
+      | Key::OemQuestion
+      | Key::OemTilde
+      | Key::OemOpenBrackets
+      | Key::OemPipe
+      | Key::OemCloseBrackets
+      | Key::OemQuotes
+      | Key::Oem8
+      | Key::Oem102
+      | Key::OemPlus
+      | Key::OemComma
+      | Key::OemMinus
+      | Key::OemPeriod => return self.oem_label(),
+      Key::Left => "\u{2190}",
+      Key::Up => "\u{2191}",
+      Key::Right => "\u{2192}",
+      Key::Down => "\u{2193}",
+      Key::Escape => "Esc",
+      _ => {
+        // Derive the label from the config name (e.g. `page_down`).
+        return self
+          .to_string()
+          .split('_')
+          .map(|word| {
+            let mut chars = word.chars();
+            chars.next().map_or_else(String::new, |first| {
+              first.to_uppercase().chain(chars).collect()
+            })
+          })
+          .collect::<Vec<_>>()
+          .join(" ");
+      }
+    };
+
+    label.to_string()
+  }
+
+  /// Gets the label of an OEM key, i.e. a key whose character depends on
+  /// the keyboard layout.
+  fn oem_label(self) -> String {
+    #[cfg(target_os = "windows")]
+    {
+      use windows::Win32::UI::Input::KeyboardAndMouse::{
+        MapVirtualKeyW, MAPVK_VK_TO_CHAR,
+      };
+
+      if let Ok(key_code) = KeyCode::try_from(self) {
+        // SAFETY: Has no preconditions.
+        let mapped =
+          unsafe { MapVirtualKeyW(key_code.0.into(), MAPVK_VK_TO_CHAR) };
+
+        // The high-order bit is set for dead keys.
+        let character = char::from_u32(mapped & 0x7FFF_FFFF)
+          .filter(|character| !character.is_control());
+
+        if let Some(character) = character {
+          return character.to_uppercase().collect();
+        }
+      }
+    }
+
+    match self {
+      Key::OemSemicolon => ";".to_string(),
+      Key::OemQuestion => "/".to_string(),
+      Key::OemTilde => "`".to_string(),
+      Key::OemOpenBrackets => "[".to_string(),
+      Key::OemPipe | Key::Oem102 => "\\".to_string(),
+      Key::OemCloseBrackets => "]".to_string(),
+      Key::OemQuotes => "'".to_string(),
+      Key::OemPlus => "=".to_string(),
+      Key::OemComma => ",".to_string(),
+      Key::OemMinus => "-".to_string(),
+      Key::OemPeriod => ".".to_string(),
+      key => key.to_string(),
+    }
+  }
 }
 
 /// Generates `FromStr` and `Display` implementations for the `Key` enum.

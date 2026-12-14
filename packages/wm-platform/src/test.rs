@@ -3,6 +3,7 @@
 #[macro_use]
 extern crate libtest_mimic_collect;
 
+mod command_palette;
 mod dispatcher;
 mod display;
 mod error;
@@ -17,6 +18,7 @@ mod slide_animator;
 mod thread_bound;
 mod window_listener;
 
+pub use command_palette::*;
 pub use dispatcher::*;
 pub use display::*;
 pub use error::*;

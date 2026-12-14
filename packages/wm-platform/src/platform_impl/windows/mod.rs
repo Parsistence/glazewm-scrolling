@@ -1,4 +1,6 @@
 pub(crate) mod com;
+mod command_palette;
+mod command_palette_renderer;
 mod display;
 mod display_listener;
 mod event_loop;
@@ -12,6 +14,7 @@ mod window_listener;
 mod window_preview;
 mod window_shadow;
 
+pub(crate) use command_palette::*;
 pub(crate) use display::*;
 pub(crate) use display_listener::*;
 pub(crate) use event_loop::*;
