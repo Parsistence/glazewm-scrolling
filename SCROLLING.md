@@ -111,6 +111,20 @@ The default keybindings mostly follow PaperWM's, with the Windows key (`win`) as
 
 Commands can also be run from the CLI, e.g. `glazewm-scrolling command toggle-layout`.
 
+## Command palette
+
+`win+/` opens a search box listing commands along with their keybindings, for when you forget one. Type to search, pick a command with the arrow keys and Enter (or by clicking it), or press Escape to close the palette. Windows-only.
+
+It lists every command bound in your config, followed by common commands without a keybinding, including focusing and moving windows to each workspace. Commands that you picked since GlazeWM Scrolling started come first. A search can also be the initials of a command ("ccw" finds "Cycle column width") or part of its name in the config ("consume").
+
+Configs created before this was added need the keybinding:
+
+```yaml
+keybindings:
+  - commands: ['wm-open-command-palette']
+    bindings: ['win+oem_question']
+```
+
 ## Zebar bar with scrollbar
 
 `resources/zebar/glazewm-scrolling` is a Zebar widget pack, based on the starter bar, that turns the bar into a scroll bar for the workspace:

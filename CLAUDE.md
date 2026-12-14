@@ -101,6 +101,12 @@ cargo test -p wm <test_name_substr>  # single test
 
 **Minimized windows (Windows).** `WindowState::Minimized` is only set once a window is natively minimized, so `platform_sync` never minimizes windows. A `Minimized` window that isn't natively minimized was just restored and its event is still queued; minimizing it would undo the restore (fullscreen games change the display mode when refocused, which redraws everything before that event: Stardew Valley minimize loop).
 
+**Command palette (Windows).** `wm/src/command_palette.rs` builds the entries (config keybindings + `COMMON_COMMANDS`) and searches them; titles come from `InvokeCommand::title` (`wm-common/src/command_title.rs`). The window is `wm_platform::CommandPalette`, on the event loop thread.
+
+- It takes OS focus, but the WM gets no events for its own process' windows, so WM focus and `is_focus_synced` don't change.
+- After a pick it stays visible and focused until the WM has run the commands and focused a window. Don't hide it or restore focus earlier: the resulting focus event would arrive after the command's and undo it (e.g. bounce back to the previous workspace).
+- Never call Win32 functions that send messages to its windows while its `STATE` is borrowed.
+
 **Tests.** Mock builders for models live in `packages/wm/src/test_utils.rs` (uses `bon` builders, mock monitor 1680x1050) and `packages/wm-platform/src/test_utils.rs` (incl. `TestNativeWindow`: a real, invisible window; Windows only).
 
 </architecture>
