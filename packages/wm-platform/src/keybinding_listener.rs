@@ -1,5 +1,5 @@
 use std::{
-  collections::HashMap,
+  collections::{HashMap, HashSet},
   sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
@@ -63,6 +63,35 @@ impl Keybinding {
     // SAFETY: Keys vector is verified to be non-empty in
     // `Keybinding::new`.
     self.0.last().unwrap()
+  }
+
+  /// Whether both keybindings are triggered by the same keys.
+  ///
+  /// Ignores the order of keys, and treats the left and right variants of
+  /// a modifier as the same key.
+  #[must_use]
+  pub fn is_equivalent(&self, other: &Self) -> bool {
+    let generic_keys = |keybinding: &Self| {
+      keybinding
+        .0
+        .iter()
+        .map(|key| key.modifier().unwrap_or(*key))
+        .collect::<HashSet<_>>()
+    };
+
+    generic_keys(self) == generic_keys(other)
+  }
+}
+
+impl Key {
+  /// Gets the generic modifier that the key is a variant of (e.g.
+  /// `Key::Shift` for `Key::LShift`), or `None` if it isn't a modifier.
+  #[must_use]
+  pub fn modifier(&self) -> Option<Key> {
+    MODIFIER_GROUPS
+      .iter()
+      .find(|(_, group_keys)| group_keys.contains(self))
+      .map(|(generic_key, _)| *generic_key)
   }
 }
 
@@ -237,5 +266,29 @@ impl KeybindingListener {
 impl Drop for KeybindingListener {
   fn drop(&mut self) {
     let _ = self.terminate();
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn equivalent_keybindings_have_same_keys() {
+    let keybinding =
+      |keys: &[Key]| Keybinding::new(keys.to_vec()).unwrap();
+    let win_shift_a = keybinding(&[Key::Win, Key::Shift, Key::A]);
+
+    assert!(win_shift_a.is_equivalent(&keybinding(&[
+      Key::RShift,
+      Key::LWin,
+      Key::A
+    ])));
+    assert!(!win_shift_a.is_equivalent(&keybinding(&[Key::Win, Key::A])));
+    assert!(!win_shift_a.is_equivalent(&keybinding(&[
+      Key::Win,
+      Key::Ctrl,
+      Key::A
+    ])));
   }
 }

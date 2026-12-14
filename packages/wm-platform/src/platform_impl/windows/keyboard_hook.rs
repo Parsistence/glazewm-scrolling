@@ -16,6 +16,7 @@ use windows::Win32::{
   },
 };
 
+use super::{record_key, RecordedKey};
 use crate::{Dispatcher, Key, KeyCode};
 
 /// Virtual key code sent to keep the Start menu closed after an
@@ -187,6 +188,29 @@ impl KeyboardHook {
     };
 
     let is_win_down = key_event.is_key_down(Key::Win);
+
+    // While the command palette records a keybinding, key presses go there
+    // instead.
+    match record_key(&key_event) {
+      RecordedKey::Intercepted => {
+        if is_win_down {
+          Self::send_mask_key();
+        }
+
+        return LRESULT(1);
+      }
+      RecordedKey::Modifier => {
+        // Keep the Start menu closed if the Win key is released without
+        // pressing another key, since it would take focus. The mask key is
+        // received after this key press.
+        if is_keypress && key.modifier() == Some(Key::Win) {
+          Self::send_mask_key();
+        }
+
+        return unsafe { CallNextHookEx(None, code, wparam, lparam) };
+      }
+      RecordedKey::Ignored => {}
+    }
 
     let should_intercept = HOOK.with(|state| {
       if let Some(callback) = state.take() {

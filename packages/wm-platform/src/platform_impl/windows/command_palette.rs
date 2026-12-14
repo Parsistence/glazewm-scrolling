@@ -23,8 +23,9 @@ use windows::{
     UI::{
       Controls::{EM_GETSEL, EM_REPLACESEL, EM_SETMARGINS, EM_SETSEL},
       Input::KeyboardAndMouse::{
-        GetKeyState, SetFocus, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DOWN,
-        VK_ESCAPE, VK_NEXT, VK_PRIOR, VK_RETURN, VK_UP,
+        GetAsyncKeyState, GetKeyState, SetFocus, VIRTUAL_KEY, VK_BACK,
+        VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_F2, VK_NEXT, VK_PRIOR,
+        VK_RETURN, VK_SHIFT, VK_UP,
       },
       WindowsAndMessaging::{
         CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow,
@@ -34,13 +35,14 @@ use windows::{
         SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
         SetWindowPos, SetWindowTextW, ShowCaret, ShowWindow,
         EC_LEFTMARGIN, EC_RIGHTMARGIN, EN_CHANGE, ES_AUTOHSCROLL,
-        GWLP_WNDPROC, HWND_TOPMOST, IDC_ARROW, SWP_NOACTIVATE, SWP_NOMOVE,
-        SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, WA_INACTIVE, WHEEL_DELTA,
-        WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_CHAR, WM_CLOSE,
-        WM_COMMAND, WM_CTLCOLOREDIT, WM_ERASEBKGND, WM_KEYDOWN,
+        GWLP_WNDPROC, HWND_TOPMOST, IDC_ARROW, SC_KEYMENU, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, WA_INACTIVE,
+        WHEEL_DELTA, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_CHAR,
+        WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_ERASEBKGND, WM_KEYDOWN,
         WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETFOCUS,
-        WM_SETFONT, WNDCLASSW, WNDPROC, WS_CHILD, WS_CLIPCHILDREN,
-        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+        WM_SETFONT, WM_SYSCOMMAND, WNDCLASSW, WNDPROC, WS_CHILD,
+        WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        WS_VISIBLE,
       },
     },
   },
@@ -50,11 +52,12 @@ use super::{
   command_palette_renderer::{
     layout, PaletteRenderer, PaletteTheme, PaletteView,
   },
-  NativeWindow,
+  KeyEvent, NativeWindow,
 };
 use crate::{
-  previous_word_start, Color, Dispatcher, PaletteClosed, PaletteFilter,
-  PaletteItem, PaletteList, PaletteMatch, PaletteRequest, Rect,
+  previous_word_start, Color, Dispatcher, Key, PaletteContent,
+  PaletteEvent, PaletteList, PaletteMatch, PaletteRecording,
+  PaletteRequest, RecordingMode, RecordingOutcome, Rect,
 };
 
 /// Window class name of the palette window.
@@ -80,12 +83,12 @@ pub(crate) struct CommandPalette {
 impl CommandPalette {
   /// Implements [`CommandPalette::new`].
   pub(crate) fn new(
-    closed_tx: mpsc::UnboundedSender<PaletteClosed>,
+    event_tx: mpsc::UnboundedSender<PaletteEvent>,
     dispatcher: &Dispatcher,
   ) -> crate::Result<Self> {
     // Windows must be created on the event loop thread, since that's the
     // thread that pumps their messages.
-    dispatcher.dispatch_sync(move || create_palette(closed_tx))??;
+    dispatcher.dispatch_sync(move || create_palette(event_tx))??;
 
     Ok(Self {
       dispatcher: dispatcher.clone(),
@@ -95,6 +98,17 @@ impl CommandPalette {
   /// Implements [`CommandPalette::show`].
   pub(crate) fn show(&self, request: PaletteRequest) -> crate::Result<()> {
     self.dispatcher.dispatch_sync(move || show(request))?
+  }
+
+  /// Implements [`CommandPalette::update`].
+  pub(crate) fn update(
+    &self,
+    content: PaletteContent,
+    message: Result<String, String>,
+  ) -> crate::Result<()> {
+    self
+      .dispatcher
+      .dispatch_sync(move || update_content(content, message))
   }
 
   /// Implements [`CommandPalette::hide`].
@@ -142,11 +156,16 @@ struct PaletteState {
 
   renderer: PaletteRenderer,
   appearance: Appearance,
-  closed_tx: mpsc::UnboundedSender<PaletteClosed>,
+  event_tx: mpsc::UnboundedSender<PaletteEvent>,
 
   /// Present while the palette is open. Absent while it's hidden, and
   /// after an item was picked.
   session: Option<Session>,
+
+  /// Key that was handled by a recording and is still being held. Its
+  /// repeated presses are ignored, so that e.g. the Enter that saves a
+  /// keybinding doesn't go on to pick the item.
+  held_key: Option<Key>,
 }
 
 /// Look of the palette, which depends on the display that it's opened on
@@ -215,13 +234,18 @@ impl Drop for GdiObject {
 
 /// State of the palette while it's open.
 struct Session {
-  items: Vec<PaletteItem>,
-  filter: PaletteFilter,
+  content: PaletteContent,
   matches: Vec<PaletteMatch>,
   list: PaletteList,
 
   /// Maximum number of rows that fit on the display.
   max_rows: usize,
+
+  /// Present while recording a new keybinding.
+  recording: Option<PaletteRecording>,
+
+  /// Result of the last change to keybindings.
+  message: Option<Result<String, String>>,
 
   /// Window that had focus before the palette was opened.
   previous_window: HWND,
@@ -233,6 +257,14 @@ struct Session {
 
   /// Mouse wheel movement that hasn't amounted to a full row yet.
   wheel_remainder: i32,
+}
+
+impl Session {
+  /// Gets the index of the item in the selected row.
+  fn selected_item(&self) -> Option<usize> {
+    let matched = self.matches.get(self.list.selected()?)?;
+    Some(matched.item_index)
+  }
 }
 
 /// Runs a function with the palette's state.
@@ -302,7 +334,7 @@ fn size_of_u32<T>(value: &T) -> u32 {
 ///
 /// Must be called on the event loop thread.
 fn create_palette(
-  closed_tx: mpsc::UnboundedSender<PaletteClosed>,
+  event_tx: mpsc::UnboundedSender<PaletteEvent>,
 ) -> crate::Result<()> {
   if STATE.with(|state| state.borrow().is_some()) {
     return Err(crate::Error::Platform(
@@ -329,8 +361,9 @@ fn create_palette(
       edit_proc: original_proc,
       renderer,
       appearance: Appearance::new(1.0, ""),
-      closed_tx,
+      event_tx,
       session: None,
+      held_key: None,
     });
   });
 
@@ -443,8 +476,7 @@ fn create_windows() -> crate::Result<(HWND, HWND)> {
 /// Must be called on the event loop thread.
 fn show(request: PaletteRequest) -> crate::Result<()> {
   let PaletteRequest {
-    items,
-    filter,
+    content,
     placeholder,
     display_rect,
     scale_factor,
@@ -521,17 +553,18 @@ fn show(request: PaletteRequest) -> crate::Result<()> {
     (GetForegroundWindow(), cursor_position)
   };
 
-  let matches = filter("");
+  let matches = (content.filter)("");
   let list = PaletteList::new(matches.len(), max_rows);
   let height = window_height(&list, scale_factor);
 
   with_state(|state| {
     state.session = Some(Session {
-      items,
-      filter,
+      content,
       matches,
       list,
       max_rows,
+      recording: None,
+      message: None,
       previous_window,
       cursor_position,
       wheel_remainder: 0,
@@ -598,8 +631,28 @@ fn window_height(list: &PaletteList, scale_factor: f32) -> i32 {
   to_px(layout::window_height(list.visible().len()), scale_factor)
 }
 
+/// Replaces the content after a change to keybindings.
+fn update_content(
+  content: PaletteContent,
+  message: Result<String, String>,
+) {
+  let is_open = with_session(|session| {
+    session.content = content;
+    session.recording = None;
+    session.message = Some(message);
+  })
+  .is_some();
+
+  if is_open {
+    update_matches(true);
+  }
+}
+
 /// Updates the list to match the search query.
-fn update_matches() {
+///
+/// `keep_selection` is whether to keep the same item selected, rather than
+/// selecting the best match.
+fn update_matches(keep_selection: bool) {
   let Some(edit) = with_state(|state| state.edit) else {
     return;
   };
@@ -608,9 +661,24 @@ fn update_matches() {
 
   let resized = with_state(|state| {
     let session = state.session.as_mut()?;
-    session.matches = (session.filter)(&query);
-    session.list =
-      PaletteList::new(session.matches.len(), session.max_rows);
+    let selected_item = session.selected_item().filter(|_| keep_selection);
+
+    session.matches = (session.content.filter)(&query);
+
+    let selected_index = selected_item.and_then(|item_index| {
+      session
+        .matches
+        .iter()
+        .position(|matched| matched.item_index == item_index)
+    });
+
+    if let Some(index) = selected_index {
+      session.list.resize(session.matches.len());
+      session.list.select(index);
+    } else {
+      session.list =
+        PaletteList::new(session.matches.len(), session.max_rows);
+    }
 
     Some((
       state.window,
@@ -651,11 +719,126 @@ fn update_matches() {
 /// Updates the list's selection or scroll position, and redraws it.
 fn update_list(f: impl FnOnce(&mut PaletteList)) {
   with_session(|session| f(&mut session.list));
+  redraw();
+}
 
+/// Queues a redraw of the palette, excluding the edit control.
+fn redraw() {
   if let Some(window) = with_state(|state| state.window) {
     // SAFETY: The window is owned by this thread.
     unsafe { InvalidateRect(window, None, false) };
   }
+}
+
+/// Starts recording a new keybinding for the selected item.
+fn start_recording(mode: RecordingMode) {
+  // SAFETY: Has no preconditions.
+  let is_f2_down = unsafe { GetAsyncKeyState(i32::from(VK_F2.0)) } < 0;
+
+  with_state(|state| {
+    let session = state.session.as_mut()?;
+    let item_index = session.selected_item()?;
+
+    if session.content.items.get(item_index)?.is_rebindable {
+      session.recording = Some(PaletteRecording::new(item_index, mode));
+
+      // Don't record the key that started the recording.
+      state.held_key = is_f2_down.then_some(Key::F2);
+    } else {
+      session.message =
+        Some(Err("This command can't have a keybinding.".to_string()));
+    }
+
+    Some(())
+  });
+
+  redraw();
+}
+
+/// Stops recording a new keybinding.
+fn cancel_recording() {
+  with_session(|session| session.recording = None);
+  redraw();
+}
+
+/// Whether a new keybinding is being recorded.
+fn is_recording() -> bool {
+  with_session(|session| session.recording.is_some()).unwrap_or(false)
+}
+
+/// What the palette did with a key event from the keyboard hook.
+pub(super) enum RecordedKey {
+  /// The palette isn't recording, so the event should be handled as
+  /// usual.
+  Ignored,
+
+  /// The event was handled by the palette, and shouldn't be seen by other
+  /// applications.
+  Intercepted,
+
+  /// The event is for a modifier (or the release of a key). Other
+  /// applications should still see it, but it shouldn't trigger
+  /// keybindings.
+  Modifier,
+}
+
+/// Records a key event from the keyboard hook, if the palette is recording
+/// a new keybinding.
+///
+/// Must be called on the event loop thread.
+pub(super) fn record_key(event: &KeyEvent) -> RecordedKey {
+  let result = with_state(|state| {
+    if !event.is_keypress {
+      if state.held_key == Some(event.key) {
+        state.held_key = None;
+      }
+    } else if state.held_key == Some(event.key) {
+      return RecordedKey::Intercepted;
+    }
+
+    let Some(session) = &mut state.session else {
+      return RecordedKey::Ignored;
+    };
+    let Some(recording) = &mut session.recording else {
+      return RecordedKey::Ignored;
+    };
+
+    if !event.is_keypress || event.key.modifier().is_some() {
+      return RecordedKey::Modifier;
+    }
+
+    state.held_key = Some(event.key);
+
+    let modifiers = [Key::Win, Key::Ctrl, Key::Alt, Key::Shift]
+      .into_iter()
+      .filter(|modifier| event.is_key_down(*modifier))
+      .collect::<Vec<_>>();
+
+    let item_index = recording.item_index;
+    let outcome =
+      recording.handle_key(event.key, &modifiers, |keybinding| {
+        (session.content.check_keybinding)(item_index, keybinding)
+      });
+
+    match outcome {
+      RecordingOutcome::Continue => {}
+      RecordingOutcome::Cancel => session.recording = None,
+      RecordingOutcome::Save(action) => {
+        let _ = state
+          .event_tx
+          .send(PaletteEvent::Rebind { item_index, action });
+      }
+    }
+
+    RecordedKey::Intercepted
+  })
+  .unwrap_or(RecordedKey::Ignored);
+
+  if matches!(result, RecordedKey::Intercepted) {
+    redraw();
+  }
+
+  result
 }
 
 /// Closes the palette by picking the selected item. Has no effect if no
@@ -664,14 +847,12 @@ fn update_list(f: impl FnOnce(&mut PaletteList)) {
 /// The window stays visible (see [`crate::CommandPalette`]).
 fn pick_selected() {
   with_state(|state| {
-    let picked_item = state.session.as_ref().and_then(|session| {
-      let matched = session.matches.get(session.list.selected()?)?;
-      Some(matched.item_index)
-    });
+    let picked_item =
+      state.session.as_ref().and_then(Session::selected_item);
 
     if picked_item.is_some() {
       state.session = None;
-      let _ = state.closed_tx.send(PaletteClosed { picked_item });
+      let _ = state.event_tx.send(PaletteEvent::Closed { picked_item });
     }
   });
 }
@@ -706,7 +887,9 @@ fn dismiss(restore_focus: bool) {
   }
 
   with_state(|state| {
-    let _ = state.closed_tx.send(PaletteClosed { picked_item: None });
+    let _ = state
+      .event_tx
+      .send(PaletteEvent::Closed { picked_item: None });
   });
 }
 
@@ -729,9 +912,11 @@ fn paint(window: HWND) {
     };
 
     let view = PaletteView {
-      items: &session.items,
+      items: &session.content.items,
       matches: &session.matches,
       list: &session.list,
+      recording: session.recording.as_ref(),
+      message: session.message.as_ref(),
       theme: &state.appearance.theme,
       scale_factor: state.appearance.scale_factor,
     };
@@ -792,7 +977,7 @@ fn handle_mouse_move(point: POINT) {
   })
   .unwrap_or(false);
 
-  if has_moved {
+  if has_moved && !is_recording() {
     if let Some(index) = row_at(point) {
       update_list(|list| list.select(index));
     }
@@ -812,7 +997,7 @@ fn handle_mouse_wheel(delta: i16) {
   })
   .unwrap_or(0);
 
-  if rows != 0 {
+  if rows != 0 && !is_recording() {
     // A positive wheel delta scrolls up.
     update_list(|list| list.scroll(-rows));
   }
@@ -849,8 +1034,13 @@ extern "system" fn palette_proc(
       }
     }
     WM_COMMAND if u32::from(high_word(wparam.0)) == EN_CHANGE => {
-      update_matches();
+      with_session(|session| session.message = None);
+      update_matches(false);
     }
+    // Releasing Alt otherwise starts keyboard navigation of the window's
+    // (nonexistent) menu, which blocks further input.
+    WM_SYSCOMMAND if wparam.0 & 0xFFF0 == SC_KEYMENU as usize => {}
+    WM_LBUTTONUP if is_recording() => cancel_recording(),
     WM_MOUSEMOVE => handle_mouse_move(point_from_lparam(lparam)),
     WM_LBUTTONUP => {
       if let Some(index) = row_at(point_from_lparam(lparam)) {
@@ -882,6 +1072,9 @@ extern "system" fn edit_proc(
   lparam: LPARAM,
 ) -> LRESULT {
   match message {
+    // Keys are received through the keyboard hook. This covers the ones
+    // that it doesn't recognize.
+    WM_KEYDOWN | WM_CHAR if is_recording() => return LRESULT(0),
     WM_KEYDOWN if handle_key(edit, VIRTUAL_KEY(low_word(wparam.0))) => {
       return LRESULT(0);
     }
@@ -923,7 +1116,10 @@ extern "system" fn edit_proc(
 /// edit control.
 fn handle_key(edit: HWND, key: VIRTUAL_KEY) -> bool {
   // SAFETY: Has no preconditions.
-  let is_ctrl_down = unsafe { GetKeyState(i32::from(VK_CONTROL.0)) } < 0;
+  let is_down =
+    |key: VIRTUAL_KEY| unsafe { GetKeyState(i32::from(key.0)) } < 0;
+
+  with_session(|session| session.message = None);
 
   match key {
     VK_DOWN => update_list(PaletteList::select_next),
@@ -932,7 +1128,9 @@ fn handle_key(edit: HWND, key: VIRTUAL_KEY) -> bool {
     VK_PRIOR => update_list(PaletteList::select_previous_page),
     VK_RETURN => pick_selected(),
     VK_ESCAPE => dismiss(true),
-    VK_BACK if is_ctrl_down => delete_previous_word(edit),
+    VK_F2 if is_down(VK_SHIFT) => start_recording(RecordingMode::Add),
+    VK_F2 => start_recording(RecordingMode::Replace),
+    VK_BACK if is_down(VK_CONTROL) => delete_previous_word(edit),
     _ => return false,
   }
 

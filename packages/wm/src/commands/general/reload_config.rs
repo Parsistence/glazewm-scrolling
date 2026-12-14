@@ -71,15 +71,7 @@ pub fn reload_config(
     .queue_container_to_redraw(state.root_container.clone());
 
   // Emit the updated config.
-  state.emit_event(WmEvent::UserConfigChanged {
-    config_path: config
-      .path
-      .to_str()
-      .context("Invalid config path.")?
-      .to_string(),
-    config_string: config.value_str.clone(),
-    parsed_config: config.value.clone(),
-  });
+  state.emit_event(config.changed_event()?);
 
   // Run config reload commands.
   WindowManager::run_commands(

@@ -1,6 +1,6 @@
 use tokio::sync::mpsc;
 
-use crate::{Dispatcher, PaletteClosed, PaletteRequest};
+use crate::{Dispatcher, PaletteContent, PaletteEvent, PaletteRequest};
 
 /// Platform-specific implementation of [`CommandPalette`].
 ///
@@ -10,7 +10,7 @@ pub(crate) struct CommandPalette;
 impl CommandPalette {
   /// Implements [`CommandPalette::new`].
   pub(crate) fn new(
-    _closed_tx: mpsc::UnboundedSender<PaletteClosed>,
+    _event_tx: mpsc::UnboundedSender<PaletteEvent>,
     _dispatcher: &Dispatcher,
   ) -> crate::Result<Self> {
     Err(crate::Error::Platform(
@@ -28,6 +28,21 @@ impl CommandPalette {
     Err(crate::Error::Platform(
       "The command palette is not supported on macOS.".to_string(),
     ))
+  }
+
+  /// Implements [`CommandPalette::update`].
+  // LINT: Signature matches the Windows implementation.
+  #[allow(
+    clippy::unused_self,
+    clippy::needless_pass_by_value,
+    clippy::unnecessary_wraps
+  )]
+  pub(crate) fn update(
+    &self,
+    _content: PaletteContent,
+    _message: Result<String, String>,
+  ) -> crate::Result<()> {
+    Ok(())
   }
 
   /// Implements [`CommandPalette::hide`].

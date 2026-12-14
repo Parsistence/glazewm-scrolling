@@ -26,6 +26,7 @@ enum-as-inner = "0.6"
 futures-util = { workspace = true }
 home = { workspace = true }
 image = "0.25"
+saphyr-parser = "0.0.6"
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_yaml = "0.9"

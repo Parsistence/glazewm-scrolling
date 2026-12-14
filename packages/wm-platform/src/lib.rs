@@ -12,6 +12,8 @@ mod keybinding_listener;
 mod models;
 mod mouse_listener;
 mod native_window;
+#[cfg(any(target_os = "windows", test))]
+mod palette_recording;
 mod platform_event;
 mod platform_impl;
 mod single_instance;
@@ -33,6 +35,10 @@ pub use keybinding_listener::*;
 pub use models::*;
 pub use mouse_listener::*;
 pub use native_window::*;
+#[cfg(target_os = "windows")]
+pub(crate) use palette_recording::{
+  PaletteRecording, RecordingMode, RecordingOutcome, RecordingStep,
+};
 pub use platform_event::*;
 pub use single_instance::*;
 pub use slide_animator::*;

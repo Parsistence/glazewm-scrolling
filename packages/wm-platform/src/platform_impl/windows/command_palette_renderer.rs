@@ -32,7 +32,10 @@ use windows::{
   },
 };
 
-use crate::{Color, PaletteItem, PaletteList, PaletteMatch};
+use crate::{
+  Color, Key, PaletteItem, PaletteList, PaletteMatch, PaletteRecording,
+  RecordingMode, RecordingStep,
+};
 
 /// Measurements of the palette, in device-independent pixels.
 pub(super) mod layout {
@@ -71,6 +74,9 @@ pub(super) mod layout {
   /// shortcuts.
   pub const SHORTCUT_GAP: f32 = 12.0;
 
+  /// Height of the line of help text below the list.
+  pub const FOOTER_HEIGHT: f32 = 30.0;
+
   pub const SCROLLBAR_WIDTH: f32 = 3.0;
 
   /// Maximum number of rows shown at once.
@@ -83,7 +89,8 @@ pub(super) mod layout {
   /// available.
   #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
   pub fn max_rows(available_height: f32) -> usize {
-    let rows_height = available_height - LIST_TOP - LIST_PADDING - MARGIN;
+    let rows_height =
+      available_height - window_height(0) + ROW_HEIGHT - MARGIN;
     ((rows_height / ROW_HEIGHT).max(1.0) as usize).min(MAX_ROWS)
   }
 
@@ -92,7 +99,10 @@ pub(super) mod layout {
   /// If there are no rows, there's space for a message instead.
   #[allow(clippy::cast_precision_loss)]
   pub fn window_height(row_count: usize) -> f32 {
-    LIST_TOP + row_count.max(1) as f32 * ROW_HEIGHT + LIST_PADDING
+    LIST_TOP
+      + row_count.max(1) as f32 * ROW_HEIGHT
+      + LIST_PADDING
+      + FOOTER_HEIGHT
   }
 
   /// Gets the position among visible rows of the row at a y-coordinate.
@@ -111,6 +121,9 @@ pub(super) struct PaletteTheme {
 
   /// Characters of titles that match the search query.
   pub highlighted_text: Color,
+
+  /// Messages that need attention (e.g. a keybinding that's in use).
+  pub warning_text: Color,
 
   /// Background of the selected row.
   pub selection: Color,
@@ -131,6 +144,7 @@ impl PaletteTheme {
         text: rgb(0x1B, 0x1B, 0x1B),
         muted_text: rgb(0x6B, 0x6B, 0x6B),
         highlighted_text: rgb(0x00, 0x5F, 0xB8),
+        warning_text: rgb(0x9D, 0x5D, 0x00),
         selection: rgb(0xDF, 0xEB, 0xF7),
         key_background: rgb(0xFF, 0xFF, 0xFF),
         key_border: rgb(0xCC, 0xCC, 0xCC),
@@ -142,6 +156,7 @@ impl PaletteTheme {
         text: rgb(0xF0, 0xF0, 0xF0),
         muted_text: rgb(0x9A, 0x9A, 0x9A),
         highlighted_text: rgb(0x8D, 0xBC, 0xFF),
+        warning_text: rgb(0xFF, 0xC8, 0x5C),
         selection: rgb(0x34, 0x3F, 0x50),
         key_background: rgb(0x2E, 0x2E, 0x2E),
         key_border: rgb(0x58, 0x58, 0x58),
@@ -179,8 +194,111 @@ pub(super) struct PaletteView<'a> {
   pub items: &'a [PaletteItem],
   pub matches: &'a [PaletteMatch],
   pub list: &'a PaletteList,
+  pub recording: Option<&'a PaletteRecording>,
+  pub message: Option<&'a Result<String, String>>,
   pub theme: &'a PaletteTheme,
   pub scale_factor: f32,
+}
+
+impl PaletteView<'_> {
+  /// Gets the text at the bottom of the palette and its color.
+  fn footer(&self) -> (String, &Color) {
+    let theme = self.theme;
+
+    let Some(recording) = self.recording else {
+      return match self.message {
+        Some(Ok(message)) => (message.clone(), &theme.highlighted_text),
+        Some(Err(message)) => (message.clone(), &theme.warning_text),
+        None => (
+          "F2  Change keybinding      Shift+F2  Add another".to_string(),
+          &theme.muted_text,
+        ),
+      };
+    };
+
+    if recording.is_saving {
+      return ("Saving...".to_string(), &theme.muted_text);
+    }
+
+    match &recording.step {
+      RecordingStep::Waiting => (
+        match recording.mode {
+          RecordingMode::Replace => {
+            "Press the new keys      Delete  Remove keybinding      \
+             Esc  Cancel"
+          }
+          RecordingMode::Add => "Press the new keys      Esc  Cancel",
+        }
+        .to_string(),
+        &theme.muted_text,
+      ),
+      RecordingStep::Rejected(reason) => {
+        (reason.clone(), &theme.warning_text)
+      }
+      RecordingStep::Captured {
+        used_by: Some(title),
+        ..
+      } => (
+        format!(
+          "Enter  Reassign      Esc  Cancel      Already used by \"{title}\""
+        ),
+        &theme.warning_text,
+      ),
+      RecordingStep::Captured { used_by: None, .. }
+      | RecordingStep::Removing => (
+        "Enter  Save      Esc  Cancel".to_string(),
+        &theme.highlighted_text,
+      ),
+    }
+  }
+}
+
+/// Keybinding shown beside the title of an item.
+enum Shortcut {
+  Keys {
+    labels: Vec<String>,
+    is_highlighted: bool,
+  },
+
+  /// Text in place of a keybinding.
+  Text(&'static str),
+}
+
+/// Gets the keybindings to show for an item, including one that's being
+/// recorded.
+fn visible_shortcuts(
+  item: &PaletteItem,
+  matched: &PaletteMatch,
+  recording: Option<&PaletteRecording>,
+) -> Vec<Shortcut> {
+  let existing =
+    item.shortcuts.iter().enumerate().map(|(index, labels)| {
+      Shortcut::Keys {
+        labels: labels.clone(),
+        is_highlighted: recording.is_none()
+          && matched.highlighted_shortcuts.contains(&index),
+      }
+    });
+
+  let Some(recording) = recording else {
+    return existing.collect();
+  };
+
+  let recorded = match &recording.step {
+    RecordingStep::Waiting | RecordingStep::Rejected(_) => {
+      Shortcut::Text("Press new keybinding...")
+    }
+    RecordingStep::Captured { keybinding, .. } => Shortcut::Keys {
+      labels: keybinding.keys().iter().map(Key::label).collect(),
+      is_highlighted: true,
+    },
+    RecordingStep::Removing => Shortcut::Text("No keybinding"),
+  };
+
+  match recording.mode {
+    RecordingMode::Replace => vec![recorded],
+    RecordingMode::Add => existing.chain([recorded]).collect(),
+  }
 }
 
 /// Draws the palette using Direct2D.
@@ -264,15 +382,9 @@ impl PaletteRenderer {
     self.target.Clear(Some(&to_color_f(&theme.background)));
 
     // Line between the query and the list.
-    let separator = D2D_RECT_F {
-      left: 0.0,
-      top: layout::QUERY_HEIGHT - 1.0,
-      right: width,
-      bottom: layout::QUERY_HEIGHT,
-    };
-    self
-      .target
-      .FillRectangle(&raw const separator, &self.brush(&theme.border)?);
+    self.draw_separator(layout::QUERY_HEIGHT - 1.0, width, theme)?;
+
+    self.draw_footer(view, width)?;
 
     if view.matches.is_empty() {
       let text = self.text_layout(
@@ -314,13 +426,66 @@ impl PaletteRenderer {
       }
 
       if let Some(item) = view.items.get(matched.item_index) {
-        self.draw_row(item, matched, row_top, width, theme)?;
+        let recording = view
+          .recording
+          .filter(|recording| recording.item_index == matched.item_index);
+
+        self.draw_row(item, matched, recording, row_top, width, theme)?;
       }
 
       row_top += layout::ROW_HEIGHT;
     }
 
     self.draw_scrollbar(view, width)
+  }
+
+  /// Draws a horizontal line.
+  ///
+  /// # Safety
+  ///
+  /// Must be called between `BeginDraw` and `EndDraw`.
+  unsafe fn draw_separator(
+    &self,
+    top: f32,
+    width: f32,
+    theme: &PaletteTheme,
+  ) -> crate::Result<()> {
+    let separator = D2D_RECT_F {
+      left: 0.0,
+      top,
+      right: width,
+      bottom: top + 1.0,
+    };
+    self
+      .target
+      .FillRectangle(&raw const separator, &self.brush(&theme.border)?);
+
+    Ok(())
+  }
+
+  /// Draws the line of text at the bottom of the palette.
+  ///
+  /// # Safety
+  ///
+  /// Must be called between `BeginDraw` and `EndDraw`.
+  unsafe fn draw_footer(
+    &self,
+    view: &PaletteView,
+    width: f32,
+  ) -> crate::Result<()> {
+    let top = self.target.GetSize().height - layout::FOOTER_HEIGHT;
+    self.draw_separator(top, width, view.theme)?;
+
+    let (text, color) = view.footer();
+    let text = self.text_layout(
+      &text,
+      &self.key_format,
+      (width - 2.0 * layout::PADDING).max(0.0),
+      layout::FOOTER_HEIGHT,
+    )?;
+    self.draw_text(&text, layout::PADDING, top, &self.brush(color)?);
+
+    Ok(())
   }
 
   /// Draws the title and shortcuts of an item.
@@ -332,6 +497,7 @@ impl PaletteRenderer {
     &self,
     item: &PaletteItem,
     matched: &PaletteMatch,
+    recording: Option<&PaletteRecording>,
     top: f32,
     width: f32,
     theme: &PaletteTheme,
@@ -340,15 +506,28 @@ impl PaletteRenderer {
     // right.
     let mut right = width - layout::PADDING;
 
-    for (index, shortcut) in item.shortcuts.iter().enumerate().rev() {
-      let is_highlighted = matched.highlighted_shortcuts.contains(&index);
+    for shortcut in
+      visible_shortcuts(item, matched, recording).iter().rev()
+    {
+      match shortcut {
+        Shortcut::Keys {
+          labels,
+          is_highlighted,
+        } => {
+          for label in labels.iter().rev() {
+            right =
+              self.draw_key(label, *is_highlighted, right, top, theme)?
+                - layout::KEY_GAP;
+          }
 
-      for key in shortcut.iter().rev() {
-        right = self.draw_key(key, is_highlighted, right, top, theme)?
-          - layout::KEY_GAP;
+          right += layout::KEY_GAP;
+        }
+        Shortcut::Text(text) => {
+          right = self.draw_shortcut_text(text, right, top, theme)?;
+        }
       }
 
-      right -= layout::SHORTCUT_GAP - layout::KEY_GAP;
+      right -= layout::SHORTCUT_GAP;
     }
 
     let title = self.text_layout(
@@ -372,6 +551,42 @@ impl PaletteRenderer {
     );
 
     Ok(())
+  }
+
+  /// Draws text in place of a shortcut, ending at the x-coordinate
+  /// `right`.
+  ///
+  /// Returns the x-coordinate of its left edge.
+  ///
+  /// # Safety
+  ///
+  /// Must be called between `BeginDraw` and `EndDraw`.
+  unsafe fn draw_shortcut_text(
+    &self,
+    text: &str,
+    right: f32,
+    top: f32,
+    theme: &PaletteTheme,
+  ) -> crate::Result<f32> {
+    let text = self.text_layout(
+      text,
+      &self.key_format,
+      layout::WIDTH,
+      layout::ROW_HEIGHT,
+    )?;
+
+    let mut metrics = DWRITE_TEXT_METRICS::default();
+    text.GetMetrics(&raw mut metrics)?;
+
+    let left = right - metrics.width;
+    self.draw_text(
+      &text,
+      left,
+      top,
+      &self.brush(&theme.highlighted_text)?,
+    );
+
+    Ok(left)
   }
 
   /// Draws a key of a shortcut, ending at the x-coordinate `right`.

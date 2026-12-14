@@ -11,7 +11,7 @@ use wm_common::{
 #[cfg(target_os = "windows")]
 use wm_platform::NativeWindowWindowsExt;
 use wm_platform::{
-  Dispatcher, LengthValue, PaletteClosed, PlatformEvent, RectDelta,
+  Dispatcher, LengthValue, PaletteEvent, PlatformEvent, RectDelta,
   SlideEnded, WindowEvent,
 };
 
@@ -23,8 +23,8 @@ use crate::{
     },
     general::{
       cycle_focus, disable_binding_mode, enable_binding_mode,
-      open_command_palette, platform_sync, reload_config, shell_exec,
-      toggle_pause,
+      open_command_palette, platform_sync, rebind_command, reload_config,
+      shell_exec, toggle_pause,
     },
     monitor::focus_monitor,
     scrolling::{
@@ -196,13 +196,23 @@ impl WindowManager {
     Ok(())
   }
 
-  /// Runs the command that was picked in the command palette, if any.
-  pub fn handle_command_palette_closed(
+  /// Runs the command that was picked in the command palette, or changes
+  /// the keybindings of a command.
+  pub fn handle_command_palette_event(
     &mut self,
-    closed: PaletteClosed,
+    event: &PaletteEvent,
     config: &mut UserConfig,
   ) -> anyhow::Result<()> {
-    let Some(commands) = self.state.command_palette.handle_closed(closed)
+    let picked_item = match event {
+      PaletteEvent::Closed { picked_item } => *picked_item,
+      PaletteEvent::Rebind { item_index, action } => {
+        rebind_command(*item_index, action, &mut self.state, config);
+        return Ok(());
+      }
+    };
+
+    let Some(commands) =
+      self.state.command_palette.handle_closed(picked_item)
     else {
       return Ok(());
     };

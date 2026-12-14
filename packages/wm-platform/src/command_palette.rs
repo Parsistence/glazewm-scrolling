@@ -1,6 +1,6 @@
 use tokio::sync::mpsc;
 
-use crate::{platform_impl, Dispatcher, Rect};
+use crate::{platform_impl, Dispatcher, Keybinding, Rect};
 
 /// An entry that can be picked in a [`CommandPalette`].
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -10,6 +10,9 @@ pub struct PaletteItem {
   /// Keyboard shortcuts of the item, each as a list of key labels (e.g.
   /// `["Win", "Shift", "F"]`).
   pub shortcuts: Vec<Vec<String>>,
+
+  /// Whether the user can change the item's keybindings.
+  pub is_rebindable: bool,
 }
 
 /// An item that matches the current search query.
@@ -28,13 +31,36 @@ pub struct PaletteMatch {
 /// Finds the items matching a search query, best match first.
 pub type PaletteFilter = Box<dyn Fn(&str) -> Vec<PaletteMatch> + Send>;
 
+/// Whether a keybinding can be assigned to an item.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum KeybindingCheck {
+  Available,
+
+  /// Another item has the keybinding, given by its title. It can be
+  /// reassigned.
+  UsedBy(String),
+
+  /// The keybinding can't be used, for the given reason.
+  Invalid(String),
+}
+
+/// Checks whether a keybinding can be assigned to the item at an index.
+pub type KeybindingChecker =
+  Box<dyn Fn(usize, &Keybinding) -> KeybindingCheck + Send>;
+
+/// Items of a [`CommandPalette`].
+///
+/// The functions are called on the event loop thread in response to key
+/// presses, so they must be fast.
+pub struct PaletteContent {
+  pub items: Vec<PaletteItem>,
+  pub filter: PaletteFilter,
+  pub check_keybinding: KeybindingChecker,
+}
+
 /// Request to open a [`CommandPalette`].
 pub struct PaletteRequest {
-  pub items: Vec<PaletteItem>,
-
-  /// Called on the event loop thread whenever the query changes, so it
-  /// must be fast.
-  pub filter: PaletteFilter,
+  pub content: PaletteContent,
 
   /// Text shown while the query is empty.
   pub placeholder: String,
@@ -46,12 +72,35 @@ pub struct PaletteRequest {
   pub scale_factor: f32,
 }
 
-/// Notification that the user has closed a [`CommandPalette`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PaletteClosed {
-  /// Index of the item that was picked, or `None` if the palette was
-  /// dismissed.
-  pub picked_item: Option<usize>,
+/// A change that the user made to the keybindings of an item.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RebindAction {
+  /// Replace all keybindings with this one.
+  Replace(Keybinding),
+
+  /// Add this keybinding to the existing ones.
+  Add(Keybinding),
+
+  /// Remove all keybindings.
+  Remove,
+}
+
+/// Notification from a [`CommandPalette`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PaletteEvent {
+  /// The palette was closed.
+  Closed {
+    /// Index of the item that was picked, or `None` if the palette was
+    /// dismissed.
+    picked_item: Option<usize>,
+  },
+
+  /// The keybindings of an item should be changed. The palette stays
+  /// open, and waits for a call to [`CommandPalette::update`].
+  Rebind {
+    item_index: usize,
+    action: RebindAction,
+  },
 }
 
 /// A search box with a list of items to pick from, shown on top of all
@@ -65,6 +114,10 @@ pub struct PaletteClosed {
 ///   window is focused or [`CommandPalette::hide`] is called. This lets
 ///   the caller decide what to focus, without focus first going elsewhere.
 ///
+/// The user can record a new keybinding for an item. Key presses then
+/// don't trigger the keybindings of a `KeybindingListener`, nor shortcuts
+/// of the OS.
+///
 /// # Platform-specific
 ///
 /// - **macOS**: Not supported; [`CommandPalette::new`] returns an error.
@@ -73,30 +126,44 @@ pub struct CommandPalette {
 }
 
 impl CommandPalette {
-  /// Creates a hidden palette and the receiver of its [`PaletteClosed`]
-  /// notifications. Every call to [`CommandPalette::show`] that succeeds
-  /// is followed by exactly one notification.
+  /// Creates a hidden palette and the receiver of its notifications. Every
+  /// call to [`CommandPalette::show`] that succeeds is followed by exactly
+  /// one [`PaletteEvent::Closed`].
   ///
   /// Only one palette can exist at a time.
   pub fn new(
     dispatcher: &Dispatcher,
-  ) -> crate::Result<(Self, mpsc::UnboundedReceiver<PaletteClosed>)> {
-    let (closed_tx, closed_rx) = mpsc::unbounded_channel();
+  ) -> crate::Result<(Self, mpsc::UnboundedReceiver<PaletteEvent>)> {
+    let (event_tx, event_rx) = mpsc::unbounded_channel();
 
     Ok((
       Self {
-        inner: platform_impl::CommandPalette::new(closed_tx, dispatcher)?,
+        inner: platform_impl::CommandPalette::new(event_tx, dispatcher)?,
       },
-      closed_rx,
+      event_rx,
     ))
   }
 
   /// Opens the palette and focuses it.
   ///
   /// Must not be called while the palette is open, i.e. before the
-  /// [`PaletteClosed`] notification of the previous call is received.
+  /// [`PaletteEvent::Closed`] notification of the previous call is
+  /// received.
   pub fn show(&self, request: PaletteRequest) -> crate::Result<()> {
     self.inner.show(request)
+  }
+
+  /// Updates the items after a [`PaletteEvent::Rebind`], without changing
+  /// their order. Has no effect if the palette has been closed since.
+  ///
+  /// `message` is shown to the user, and describes either success or why
+  /// the change failed.
+  pub fn update(
+    &self,
+    content: PaletteContent,
+    message: Result<String, String>,
+  ) -> crate::Result<()> {
+    self.inner.update(content, message)
   }
 
   /// Hides the palette after an item was picked. Has no effect if the
@@ -132,6 +199,15 @@ impl PaletteList {
       max_visible: max_visible.max(1),
       ..Self::default()
     }
+  }
+
+  /// Changes the number of rows, keeping the selection and scroll position
+  /// where possible.
+  pub fn resize(&mut self, len: usize) {
+    self.len = len;
+    self.first_visible =
+      self.first_visible.min(len.saturating_sub(self.max_visible));
+    self.select(self.selected.min(len.saturating_sub(1)));
   }
 
   /// Total number of rows.
@@ -280,6 +356,19 @@ mod tests {
 
     assert_eq!(list.selected(), None);
     assert_eq!(list.visible(), 0..0);
+  }
+
+  #[test]
+  fn resizing_keeps_position_in_range() {
+    let mut list = PaletteList::new(10, 3);
+    list.select(6);
+    let visible = list.visible();
+
+    list.resize(9);
+    assert_eq!((list.selected(), list.visible()), (Some(6), visible));
+
+    list.resize(2);
+    assert_eq!((list.selected(), list.visible()), (Some(1), 0..2));
   }
 
   #[test]

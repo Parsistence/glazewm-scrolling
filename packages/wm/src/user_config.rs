@@ -1,13 +1,14 @@
 use std::{collections::HashMap, env, fs, path::PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 use wm_common::{
   InvokeCommand, KeybindingConfig, MatchType, ParsedConfig,
-  WindowMatchConfig, WindowRuleConfig, WindowRuleEvent, WorkspaceConfig,
-  APP_DATA_DIR, CONFIG_PATH_ENV_VAR,
+  WindowMatchConfig, WindowRuleConfig, WindowRuleEvent, WmEvent,
+  WorkspaceConfig, APP_DATA_DIR, CONFIG_PATH_ENV_VAR,
 };
 
 use crate::{
+  config_editor::{edit_keybindings, KeybindingEdit},
   models::{Monitor, WindowContainer, Workspace},
   traits::{CommonGetters, WindowGetters},
 };
@@ -104,6 +105,61 @@ impl UserConfig {
     self.value_str = config_str;
 
     Ok(())
+  }
+
+  /// Changes the keybindings of a command, saves the config file and
+  /// reloads it. The previous version of the file is kept with `.bak`
+  /// appended to its name.
+  ///
+  /// The file is left as is on failure.
+  pub fn edit_keybindings(
+    &mut self,
+    edit: &KeybindingEdit,
+  ) -> anyhow::Result<()> {
+    // Replace the actual file if the path is a symlink.
+    let config_path = fs::canonicalize(&self.path)
+      .context("Unable to find config file.")?;
+    let config_str = fs::read_to_string(&config_path)
+      .context("Unable to read config file.")?;
+
+    // The change is based on the loaded config (e.g. which command has the
+    // keybinding), which has to match the file.
+    ensure!(
+      config_str == self.value_str,
+      "The config file was changed. Reload the config first."
+    );
+
+    let edited = edit_keybindings(&config_str, edit)?;
+
+    let with_suffix = |suffix: &str| {
+      let mut path = config_path.clone().into_os_string();
+      path.push(suffix);
+      PathBuf::from(path)
+    };
+
+    fs::copy(&config_path, with_suffix(".bak"))
+      .context("Unable to back up config file.")?;
+
+    // Replace the file in one step, so that it's never incomplete.
+    let temp_path = with_suffix(".tmp");
+    fs::write(&temp_path, edited)
+      .and_then(|()| fs::rename(&temp_path, &config_path))
+      .context("Unable to write config file.")?;
+
+    self.reload()
+  }
+
+  /// Gets the event to emit after the config has changed.
+  pub fn changed_event(&self) -> anyhow::Result<WmEvent> {
+    Ok(WmEvent::UserConfigChanged {
+      config_path: self
+        .path
+        .to_str()
+        .context("Invalid config path.")?
+        .to_string(),
+      config_string: self.value_str.clone(),
+      parsed_config: self.value.clone(),
+    })
   }
 
   fn default_window_rules(
@@ -415,10 +471,13 @@ mod tests {
     InvokeCommand, InvokeConsumeIntoColumnCommand, ParsedConfig,
     WorkspaceLayout,
   };
-  use wm_platform::{Direction, LengthUnit, LengthValue};
+  use wm_platform::{Direction, LengthUnit, LengthValue, RebindAction};
 
   use super::{UserConfig, SAMPLE_CONFIG};
-  use crate::models::{TilingWindow, WindowContainer};
+  use crate::{
+    config_editor::KeybindingEdit,
+    models::{TilingWindow, WindowContainer},
+  };
 
   #[test]
   fn sample_config_parses_with_scrolling_defaults() {
@@ -501,6 +560,44 @@ mod tests {
     );
     assert!(!config
       .prevents_focus_steal(&window("firefox", "Steam Big Picture Mode")));
+  }
+
+  #[test]
+  fn edit_keybindings_saves_file_and_backup() {
+    let dir = std::env::temp_dir()
+      .join(format!("glazewm-test-{}", uuid::Uuid::new_v4()));
+    let path = dir.join("config.yaml");
+
+    // Creates the file from the sample config.
+    let mut config = UserConfig::new(Some(path.clone())).unwrap();
+    let original = config.value_str.clone();
+
+    let edit = KeybindingEdit {
+      commands: &[InvokeCommand::CenterColumn],
+      command_str: None,
+      action: &RebindAction::Remove,
+    };
+    config.edit_keybindings(&edit).unwrap();
+
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert_ne!(saved, original);
+    assert_eq!(saved, config.value_str);
+    assert_eq!(
+      std::fs::read_to_string(dir.join("config.yaml.bak")).unwrap(),
+      original
+    );
+    assert!(config.value.keybindings.iter().any(|entry| {
+      entry.commands == [InvokeCommand::CenterColumn]
+        && entry.bindings.is_empty()
+    }));
+
+    // Changes made by the user in the meantime aren't overwritten.
+    let changed = format!("{saved}# Changed.\n");
+    std::fs::write(&path, &changed).unwrap();
+    assert!(config.edit_keybindings(&edit).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), changed);
+
+    std::fs::remove_dir_all(&dir).unwrap();
   }
 
   #[test]

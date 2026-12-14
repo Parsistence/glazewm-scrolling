@@ -11,8 +11,9 @@ use wm_common::{
   InvokeCommand, InvokeFocusCommand, InvokeMoveCommand, ParsedConfig,
 };
 use wm_platform::{
-  Dispatcher, Key, Keybinding, PaletteClosed, PaletteFilter, PaletteItem,
-  PaletteMatch, PaletteRequest, Rect,
+  Dispatcher, Key, Keybinding, KeybindingCheck, KeybindingChecker,
+  PaletteContent, PaletteEvent, PaletteFilter, PaletteItem, PaletteMatch,
+  PaletteRequest, Rect,
 };
 
 /// Commands listed in the palette even if they have no keybinding.
@@ -82,10 +83,19 @@ const COMMON_COMMANDS: &[&str] = &[
 
 /// A command (or sequence of commands) listed in the palette.
 #[derive(Clone, Debug, PartialEq)]
-struct PaletteEntry {
-  title: String,
-  commands: Vec<InvokeCommand>,
+pub struct PaletteEntry {
+  pub title: String,
+  pub commands: Vec<InvokeCommand>,
+
+  /// The command as written in the config. Only set for a single command
+  /// that has no entry in the config's keybindings yet.
+  pub command_str: Option<String>,
+
   bindings: Vec<Keybinding>,
+
+  /// Whether the config has an entry for the commands, or one can be
+  /// added.
+  is_rebindable: bool,
 }
 
 impl PaletteEntry {
@@ -108,7 +118,23 @@ impl PaletteEntry {
     Self {
       title,
       commands,
+      command_str: None,
       bindings,
+      is_rebindable: true,
+    }
+  }
+
+  /// Creates an entry for a command without an entry in the config.
+  fn unbound(command: InvokeCommand, command_str: String) -> Self {
+    // Arguments with spaces can't be written in the config.
+    let is_rebindable = command_str
+      .parse::<InvokeCommand>()
+      .is_ok_and(|parsed| parsed == command);
+
+    Self {
+      command_str: Some(command_str),
+      is_rebindable,
+      ..Self::new(vec![command], Vec::new())
     }
   }
 }
@@ -119,8 +145,8 @@ pub struct CommandPalette {
   /// Window of the palette, if supported on this platform.
   window: Option<wm_platform::CommandPalette>,
 
-  /// Commands of each listed item. Present while the palette is open.
-  open_commands: Option<Vec<Vec<InvokeCommand>>>,
+  /// Entries of the listed items. Present while the palette is open.
+  open_entries: Option<Vec<PaletteEntry>>,
 
   /// Commands that were picked since the WM started, most recent first.
   recent: Vec<Vec<InvokeCommand>>,
@@ -129,16 +155,16 @@ pub struct CommandPalette {
 impl CommandPalette {
   /// Creates the palette's window.
   ///
-  /// Returns the receiver of notifications for when the palette is closed,
-  /// or `None` if the palette isn't supported on this platform.
+  /// Returns the receiver of its notifications, or `None` if the palette
+  /// isn't supported on this platform.
   pub fn enable(
     &mut self,
     dispatcher: &Dispatcher,
-  ) -> Option<mpsc::UnboundedReceiver<PaletteClosed>> {
+  ) -> Option<mpsc::UnboundedReceiver<PaletteEvent>> {
     match wm_platform::CommandPalette::new(dispatcher) {
-      Ok((window, closed_rx)) => {
+      Ok((window, event_rx)) => {
         self.window = Some(window);
-        Some(closed_rx)
+        Some(event_rx)
       }
       Err(err) => {
         tracing::warn!("Command palette is unavailable: {}", err);
@@ -149,7 +175,12 @@ impl CommandPalette {
 
   /// Whether the palette is open, and therefore has focus.
   pub fn is_open(&self) -> bool {
-    self.open_commands.is_some()
+    self.open_entries.is_some()
+  }
+
+  /// Gets an entry of the open palette by its item index.
+  pub fn open_entry(&self, item_index: usize) -> Option<&PaletteEntry> {
+    self.open_entries.as_ref()?.get(item_index)
   }
 
   /// Opens the palette on a display. Has no effect if it's already open.
@@ -172,36 +203,53 @@ impl CommandPalette {
     let entries = sort_by_recency(palette_entries(config), &self.recent);
 
     window.show(PaletteRequest {
-      items: entries.iter().map(palette_item).collect(),
-      filter: palette_filter(&entries),
+      content: palette_content(&entries, config),
       placeholder: "Search commands or keybindings".to_string(),
       display_rect,
       scale_factor,
     })?;
 
-    self.open_commands =
-      Some(entries.into_iter().map(|entry| entry.commands).collect());
+    self.open_entries = Some(entries);
 
     Ok(())
   }
 
-  /// Handles the palette having been closed by the user.
+  /// Updates the open palette after a change to keybindings, keeping the
+  /// order of its items.
+  ///
+  /// `message` tells the user whether the change succeeded.
+  pub fn update(
+    &mut self,
+    config: &ParsedConfig,
+    message: Result<String, String>,
+  ) {
+    let (Some(window), Some(entries)) =
+      (&self.window, &mut self.open_entries)
+    else {
+      return;
+    };
+
+    update_bindings(entries, config);
+
+    if let Err(err) =
+      window.update(palette_content(entries, config), message)
+    {
+      tracing::warn!("Failed to update command palette: {}", err);
+    }
+  }
+
+  /// Handles the palette having been closed by the user. `picked_item` is
+  /// the index of the item that was picked, if any.
   ///
   /// Returns the commands to run, if any were picked. Focus then has to be
   /// given to another window, followed by a call to
   /// [`CommandPalette::hide`].
   pub fn handle_closed(
     &mut self,
-    closed: PaletteClosed,
+    picked_item: Option<usize>,
   ) -> Option<Vec<InvokeCommand>> {
-    let mut open_commands = self.open_commands.take()?;
-    let picked_item = closed.picked_item?;
-
-    if picked_item >= open_commands.len() {
-      return None;
-    }
-
-    let picked = open_commands.swap_remove(picked_item);
+    let entries = self.open_entries.take()?;
+    let picked = entries.into_iter().nth(picked_item?)?.commands;
     self.recent.retain(|commands| *commands != picked);
     self.recent.insert(0, picked.clone());
 
@@ -242,9 +290,7 @@ fn palette_entries(config: &ParsedConfig) -> Vec<PaletteEntry> {
     }
   }
 
-  for command in unbound_candidates(config) {
-    let entry = PaletteEntry::new(vec![command], Vec::new());
-
+  for entry in unbound_candidates(config) {
     // Compare titles rather than commands, so that commands aren't listed
     // again if they're bound with other options (e.g. `toggle-floating
     // --centered`).
@@ -256,35 +302,64 @@ fn palette_entries(config: &ParsedConfig) -> Vec<PaletteEntry> {
   entries
 }
 
+/// Updates the bindings of entries to match the config, keeping their
+/// order.
+fn update_bindings(entries: &mut [PaletteEntry], config: &ParsedConfig) {
+  let mut updated = palette_entries(config);
+
+  for entry in entries {
+    let updated_index = updated
+      .iter()
+      .position(|other| other.commands == entry.commands);
+
+    match updated_index {
+      Some(index) => *entry = updated.swap_remove(index),
+      None => entry.bindings.clear(),
+    }
+  }
+}
+
 /// Gets commands to list even if they have no keybinding.
-fn unbound_candidates(config: &ParsedConfig) -> Vec<InvokeCommand> {
-  let common_commands = COMMON_COMMANDS.iter().filter_map(|command| {
-    command
+fn unbound_candidates(config: &ParsedConfig) -> Vec<PaletteEntry> {
+  let common_commands = COMMON_COMMANDS.iter().filter_map(|command_str| {
+    command_str
       .parse()
       .inspect_err(|err| {
-        tracing::warn!("Invalid palette command '{command}': {err}");
+        tracing::warn!("Invalid palette command '{command_str}': {err}");
       })
       .ok()
+      .map(|command| {
+        PaletteEntry::unbound(command, (*command_str).to_string())
+      })
   });
 
   let binding_modes = config.binding_modes.iter().map(|mode| {
-    InvokeCommand::WmEnableBindingMode {
-      name: mode.name.clone(),
-    }
+    PaletteEntry::unbound(
+      InvokeCommand::WmEnableBindingMode {
+        name: mode.name.clone(),
+      },
+      format!("wm-enable-binding-mode --name {}", mode.name),
+    )
   });
 
   let focus_workspaces = config.workspaces.iter().map(|workspace| {
-    InvokeCommand::Focus(InvokeFocusCommand {
-      workspace: Some(workspace.name.clone()),
-      ..Default::default()
-    })
+    PaletteEntry::unbound(
+      InvokeCommand::Focus(InvokeFocusCommand {
+        workspace: Some(workspace.name.clone()),
+        ..Default::default()
+      }),
+      format!("focus --workspace {}", workspace.name),
+    )
   });
 
   let move_to_workspaces = config.workspaces.iter().map(|workspace| {
-    InvokeCommand::Move(InvokeMoveCommand {
-      workspace: Some(workspace.name.clone()),
-      ..Default::default()
-    })
+    PaletteEntry::unbound(
+      InvokeCommand::Move(InvokeMoveCommand {
+        workspace: Some(workspace.name.clone()),
+        ..Default::default()
+      }),
+      format!("move --workspace {}", workspace.name),
+    )
   });
 
   common_commands
@@ -309,15 +384,144 @@ fn sort_by_recency(
   entries
 }
 
+/// Gets what to show in the palette for the given entries.
+fn palette_content(
+  entries: &[PaletteEntry],
+  config: &ParsedConfig,
+) -> PaletteContent {
+  PaletteContent {
+    items: entries.iter().map(palette_item).collect(),
+    filter: palette_filter(entries),
+    check_keybinding: keybinding_checker(entries, config),
+  }
+}
+
+/// Gets the labels of a keybinding's keys, as shown to the user.
+pub fn keybinding_label(keybinding: &Keybinding) -> Vec<String> {
+  keybinding.keys().iter().map(Key::label).collect()
+}
+
+/// Creates a function for checking whether a keybinding can be assigned to
+/// one of the given entries.
+fn keybinding_checker(
+  entries: &[PaletteEntry],
+  config: &ParsedConfig,
+) -> KeybindingChecker {
+  let entries = entries.to_vec();
+
+  // Not listed in the palette, and thus not possible to get back from
+  // there.
+  let palette_bindings = config
+    .keybindings
+    .iter()
+    .filter(|entry| {
+      entry
+        .commands
+        .contains(&InvokeCommand::WmOpenCommandPalette)
+    })
+    .flat_map(|entry| entry.bindings.clone())
+    .collect::<Vec<_>>();
+
+  Box::new(move |item_index, keybinding| {
+    if let Some(reason) = invalid_reason(keybinding) {
+      return KeybindingCheck::Invalid(reason.to_string());
+    }
+
+    let is_used_in = |bindings: &[Keybinding]| {
+      bindings.iter().any(|other| other.is_equivalent(keybinding))
+    };
+
+    if is_used_in(&palette_bindings) {
+      return KeybindingCheck::Invalid(
+        "These keys open the command palette. Press other keys."
+          .to_string(),
+      );
+    }
+
+    entries
+      .iter()
+      .enumerate()
+      .find(|(index, entry)| {
+        *index != item_index && is_used_in(&entry.bindings)
+      })
+      .map_or(KeybindingCheck::Available, |(_, entry)| {
+        KeybindingCheck::UsedBy(entry.title.clone())
+      })
+  })
+}
+
+/// Gets why a keybinding can't be used for any command, or `None` if it
+/// can.
+fn invalid_reason(keybinding: &Keybinding) -> Option<&'static str> {
+  let key = keybinding.trigger_key();
+  let has_modifier = |modifier: Key| {
+    keybinding
+      .keys()
+      .iter()
+      .any(|key| key.modifier() == Some(modifier))
+  };
+
+  let is_reserved = match key {
+    Key::L => has_modifier(Key::Win),
+    Key::Delete => has_modifier(Key::Ctrl) && has_modifier(Key::Alt),
+    _ => false,
+  };
+
+  if is_reserved {
+    return Some("These keys are reserved by Windows. Press other keys.");
+  }
+
+  // Keys that aren't used for typing work without modifiers.
+  if has_modifier(Key::Win)
+    || has_modifier(Key::Ctrl)
+    || has_modifier(Key::Alt)
+  {
+    return None;
+  }
+
+  match key {
+    Key::F2 => Some("The command palette uses F2. Press other keys."),
+    Key::F1
+    | Key::F3
+    | Key::F4
+    | Key::F5
+    | Key::F6
+    | Key::F7
+    | Key::F8
+    | Key::F9
+    | Key::F10
+    | Key::F11
+    | Key::F12
+    | Key::F13
+    | Key::F14
+    | Key::F15
+    | Key::F16
+    | Key::F17
+    | Key::F18
+    | Key::F19
+    | Key::F20
+    | Key::F21
+    | Key::F22
+    | Key::F23
+    | Key::F24
+    | Key::VolumeUp
+    | Key::VolumeDown
+    | Key::VolumeMute
+    | Key::MediaNextTrack
+    | Key::MediaPrevTrack
+    | Key::MediaStop
+    | Key::MediaPlayPause
+    | Key::PrintScreen => None,
+    _ => Some("Include Win, Ctrl or Alt, so that you can still type."),
+  }
+}
+
 /// Gets how an entry is shown in the palette.
 fn palette_item(entry: &PaletteEntry) -> PaletteItem {
   PaletteItem {
     title: entry.title.clone(),
-    shortcuts: entry
-      .bindings
-      .iter()
-      .map(|binding| binding.keys().iter().map(Key::label).collect())
-      .collect(),
+    shortcuts: entry.bindings.iter().map(keybinding_label).collect(),
+    is_rebindable: entry.is_rebindable,
   }
 }
 
@@ -876,12 +1080,9 @@ keybindings:
 
     // Pick the third entry, then the sixth.
     for index in [2, 5] {
-      palette.open_commands =
-        Some(entries.iter().map(|entry| entry.commands.clone()).collect());
+      palette.open_entries = Some(entries.clone());
 
-      let picked = palette.handle_closed(PaletteClosed {
-        picked_item: Some(index),
-      });
+      let picked = palette.handle_closed(Some(index));
       assert_eq!(picked.as_ref(), Some(&entries[index].commands));
       assert!(!palette.is_open());
     }
@@ -893,15 +1094,126 @@ keybindings:
     );
   }
 
+  /// Creates a keybinding from its keys.
+  fn keybinding(keys: &[Key]) -> Keybinding {
+    Keybinding::new(keys.to_vec()).expect("Keybinding should be valid.")
+  }
+
+  #[test]
+  fn checks_whether_keybinding_can_be_used() {
+    let config = config(
+      r"
+keybindings:
+  - commands: ['close']
+    bindings: ['win+shift+q']
+  - commands: ['wm-redraw']
+    bindings: ['win+w']
+  - commands: ['wm-open-command-palette']
+    bindings: ['win+p']
+",
+    );
+    let check = keybinding_checker(&palette_entries(&config), &config);
+
+    for (keys, expected) in [
+      (&[Key::Win, Key::X][..], KeybindingCheck::Available),
+      (&[Key::F5], KeybindingCheck::Available),
+      // Already assigned to the same command.
+      (&[Key::Win, Key::W], KeybindingCheck::Available),
+      (
+        &[Key::Shift, Key::Win, Key::Q],
+        KeybindingCheck::UsedBy("Close window".to_string()),
+      ),
+    ] {
+      assert_eq!(check(1, &keybinding(keys)), expected, "{keys:?}");
+    }
+
+    for keys in [
+      &[Key::Win, Key::P][..],
+      &[Key::Win, Key::L],
+      &[Key::Ctrl, Key::Alt, Key::Delete],
+      &[Key::R],
+      &[Key::Shift, Key::R],
+      &[Key::F2],
+    ] {
+      assert!(
+        matches!(check(1, &keybinding(keys)), KeybindingCheck::Invalid(_)),
+        "{keys:?}"
+      );
+    }
+  }
+
+  #[test]
+  fn updating_bindings_keeps_order() {
+    let before = config(
+      r"
+keybindings:
+  - commands: ['close']
+    bindings: ['win+q']
+  - commands: ['wm-redraw']
+    bindings: ['win+w']
+",
+    );
+    let after = config(
+      r"
+keybindings:
+  - commands: ['close']
+    bindings: []
+  - commands: ['wm-redraw']
+    bindings: ['win+w']
+  - commands: ['toggle-tiling']
+    bindings: ['win+q']
+",
+    );
+
+    let mut entries = palette_entries(&before);
+    let titles = |entries: &[PaletteEntry]| {
+      entries
+        .iter()
+        .map(|entry| entry.title.clone())
+        .collect::<Vec<_>>()
+    };
+    let titles_before = titles(&entries);
+    update_bindings(&mut entries, &after);
+
+    assert_eq!(titles(&entries), titles_before);
+    assert_eq!(entries[0].bindings, []);
+
+    let toggle_tiling = entries
+      .iter()
+      .find(|entry| entry.commands == [InvokeCommand::ToggleTiling]);
+    assert_eq!(
+      toggle_tiling.map(|entry| entry.bindings.clone()),
+      Some(vec![keybinding(&[Key::Win, Key::Q])])
+    );
+  }
+
+  #[test]
+  fn command_with_spaces_in_argument_is_not_rebindable() {
+    let entries = palette_entries(&config(
+      "workspaces:\n  - name: 'my web'\n  - name: 'web'",
+    ));
+    let is_rebindable = |title: &str| {
+      entries
+        .iter()
+        .find(|entry| entry.title == title)
+        .map(|entry| entry.is_rebindable)
+    };
+
+    assert_eq!(is_rebindable("Focus workspace web"), Some(true));
+    assert_eq!(is_rebindable("Focus workspace my web"), Some(false));
+  }
+
   #[test]
   fn dismissing_runs_nothing() {
     let mut palette = CommandPalette {
-      open_commands: Some(vec![vec![InvokeCommand::Close]]),
+      open_entries: Some(vec![PaletteEntry::new(
+        vec![InvokeCommand::Close],
+        Vec::new(),
+      )]),
       ..Default::default()
     };
 
-    let picked =
-      palette.handle_closed(PaletteClosed { picked_item: None });
+    let picked = palette.handle_closed(None);
 
     assert_eq!(picked, None);
     assert!(!palette.is_open());

@@ -38,6 +38,7 @@ use crate::{
 
 mod command_palette;
 mod commands;
+mod config_editor;
 mod events;
 mod ipc_server;
 mod models;
@@ -142,8 +143,8 @@ async fn start_wm(
   // unsupported on this platform.
   let mut scroll_animation_rx = wm.state.scroll_animations.enable();
 
-  // Notifications for when the command palette is closed. `None` if the
-  // palette is unsupported on this platform.
+  // Notifications from the command palette. `None` if the palette is
+  // unsupported on this platform.
   let mut command_palette_rx = wm.state.command_palette.enable(dispatcher);
 
   // On Windows, start watcher process for restoring hidden windows on
@@ -296,8 +297,8 @@ async fn start_wm(
       Some(ended) = recv_optional(&mut scroll_animation_rx) => {
         wm.handle_scroll_animation_ended(&ended, &mut config)
       },
-      Some(closed) = recv_optional(&mut command_palette_rx) => {
-        wm.handle_command_palette_closed(closed, &mut config)
+      Some(event) = recv_optional(&mut command_palette_rx) => {
+        wm.handle_command_palette_event(&event, &mut config)
       },
       Some(()) = tray.config_reload_rx.recv() => {
         wm.process_commands(
