@@ -119,7 +119,16 @@ It lists every command bound in your config, followed by common commands without
 
 To find out what a keybinding does, search for its keys, e.g. `win+r` or `win r`. The command with exactly that keybinding comes first, followed by ones with additional keys.
 
-Configs created before this was added need the keybinding:
+To change a keybinding, select the command and press `F2`, press the new keys, then Enter to save:
+
+- `F2` replaces all keybindings of the command. `Shift+F2` adds another one instead.
+- Delete (after `F2`) removes the command's keybindings. Escape cancels.
+- If another command already has the keys, saving takes them from that command.
+- Most keys need Win, Ctrl or Alt. `Win+L` and `Ctrl+Alt+Delete` are reserved by Windows.
+
+The change is saved to the config file and works right away. Only the command's `bindings` are changed, so comments and formatting elsewhere are kept, and the previous version of the file is saved as `config.yaml.bak`. If the file was edited since it was loaded, reload the config first.
+
+Configs created before the command palette was added need the keybinding to open it:
 
 ```yaml
 keybindings:

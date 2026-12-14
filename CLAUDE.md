@@ -106,6 +106,7 @@ cargo test -p wm <test_name_substr>  # single test
 - It takes OS focus, but the WM gets no events for its own process' windows, so WM focus and `is_focus_synced` don't change.
 - After a pick it stays visible and focused until the WM has run the commands and focused a window. Don't hide it or restore focus earlier: the resulting focus event would arrive after the command's and undo it (e.g. bounce back to the previous workspace).
 - Never call Win32 functions that send messages to its windows while its `STATE` is borrowed.
+- Rebinding (F2): `PaletteRecording` (pure state machine) gets keys from the keyboard hook (`record_key`), which bypasses keybindings. `PaletteEvent::Rebind` -> `rebind_command` -> `UserConfig::edit_keybindings`. `wm/src/config_editor.rs` splices the config text (never reserialize the config: loses comments) and verifies that the result parses to the expected config.
 
 **Tests.** Mock builders for models live in `packages/wm/src/test_utils.rs` (uses `bon` builders, mock monitor 1680x1050) and `packages/wm-platform/src/test_utils.rs` (incl. `TestNativeWindow`: a real, invisible window; Windows only).
 
