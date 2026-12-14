@@ -23,9 +23,9 @@ use windows::{
     UI::{
       Controls::{EM_GETSEL, EM_REPLACESEL, EM_SETMARGINS, EM_SETSEL},
       Input::KeyboardAndMouse::{
-        GetAsyncKeyState, GetKeyState, SetFocus, VIRTUAL_KEY, VK_BACK,
-        VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_F2, VK_NEXT, VK_PRIOR,
-        VK_RETURN, VK_SHIFT, VK_UP,
+        GetAsyncKeyState, GetKeyState, SetFocus, VIRTUAL_KEY, VK_A,
+        VK_BACK, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_F2, VK_MENU, VK_NEXT,
+        VK_PRIOR, VK_RETURN, VK_SHIFT, VK_UP,
       },
       WindowsAndMessaging::{
         CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow,
@@ -1083,7 +1083,7 @@ extern "system" fn edit_proc(
     WM_CHAR
       if matches!(
         u8::try_from(wparam.0),
-        Ok(b'\r' | b'\n' | b'\t' | 0x1B | 0x7F)
+        Ok(0x01 | b'\r' | b'\n' | b'\t' | 0x1B | 0x7F)
       ) =>
     {
       return LRESULT(0);
@@ -1131,6 +1131,8 @@ fn handle_key(edit: HWND, key: VIRTUAL_KEY) -> bool {
     VK_F2 if is_down(VK_SHIFT) => start_recording(RecordingMode::Add),
     VK_F2 => start_recording(RecordingMode::Replace),
     VK_BACK if is_down(VK_CONTROL) => delete_previous_word(edit),
+    // Ctrl+Alt is AltGr, which types a character on some layouts.
+    VK_A if is_down(VK_CONTROL) && !is_down(VK_MENU) => select_all(edit),
     _ => return false,
   }
 
@@ -1149,6 +1151,16 @@ fn edit_text(edit: HWND) -> Vec<u16> {
     buffer.truncate(usize::try_from(copied).unwrap_or(0));
     buffer
   }
+}
+
+/// Selects all text of the edit control.
+///
+/// Single-line edit controls only support Ctrl+A with version 6 of the
+/// common controls.
+fn select_all(edit: HWND) {
+  // SAFETY: The edit control is owned by this thread. An end position of
+  // -1 selects up to the end of the text.
+  unsafe { SendMessageW(edit, EM_SETSEL, WPARAM(0), LPARAM(-1)) };
 }
 
 /// Deletes the selected text, or the word before the cursor if there's no
