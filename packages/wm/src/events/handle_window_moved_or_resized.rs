@@ -129,6 +129,12 @@ pub fn handle_window_moved_or_resized(
 
     let is_minimized = try_warn!(window.native().is_minimized());
 
+    // A restored window's move event can arrive before its
+    // `WindowEvent::MinimizeEnded` event.
+    window.update_native_properties(|properties| {
+      properties.is_minimized = is_minimized;
+    });
+
     // Ignore events for minimized windows. Let them be handled by the
     // `PlatformEvent::WindowMinimized` event handler instead.
     if is_minimized {

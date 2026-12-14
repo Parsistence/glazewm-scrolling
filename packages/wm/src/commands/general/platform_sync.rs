@@ -940,11 +940,13 @@ fn reposition_window(
         | SWP_ASYNCWINDOWPOS;
 
       match &window.state() {
-        WindowState::Minimized => {
-          if !window.native().is_minimized()? {
-            window.native().minimize()?;
-          }
-        }
+        // The state is only `Minimized` once the window is natively
+        // minimized (see `update_window_state`). If it no longer is, then
+        // it was just restored and its state is updated once the
+        // corresponding event is handled. Minimizing it here would undo
+        // the restore (e.g. of fullscreen games, which change the display
+        // mode and thereby cause a redraw before that event).
+        WindowState::Minimized => {}
         WindowState::Fullscreen(fullscreen)
           if fullscreen.maximized
             && window.native().has_window_style(WS_MAXIMIZEBOX) =>
@@ -1242,4 +1244,68 @@ fn apply_transparency_effect(
   };
 
   _ = window.native().set_transparency(transparency);
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+  use wm_common::{HideCorner, HideMethod, WindowState};
+  use wm_platform::{test_utils::TestNativeWindow, WindowZOrder};
+
+  use super::reposition_window;
+  use crate::{
+    models::{Monitor, NonTilingWindow, Workspace},
+    pending_window_moves::PendingWindowMoves,
+    user_config::UserConfig,
+  };
+
+  /// Redraws a window with `WindowState::Minimized`.
+  fn redraw_minimized(native: &TestNativeWindow) {
+    let window = NonTilingWindow::mock()
+      .state(WindowState::Minimized)
+      .native(native.window().clone())
+      .call();
+
+    let workspace = Workspace::mock()
+      .non_tiling_windows(vec![window.clone()])
+      .call();
+    let _monitor = Monitor::mock().workspaces(vec![workspace]).call();
+
+    // The OS can't cloak windows that were never shown.
+    let mut config = UserConfig::mock();
+    config.value.general.hide_method = HideMethod::Hide;
+
+    reposition_window(
+      &window.into(),
+      HideCorner::BottomRight,
+      &WindowZOrder::Normal,
+      true,
+      false,
+      false,
+      &mut PendingWindowMoves::default(),
+      &config,
+    )
+    .unwrap();
+
+    native.process_messages();
+  }
+
+  #[test]
+  fn redraw_keeps_restored_window_with_outdated_state() {
+    let native = TestNativeWindow::new().unwrap();
+    assert!(!native.window().is_minimized().unwrap());
+
+    redraw_minimized(&native);
+    assert!(!native.window().is_minimized().unwrap());
+  }
+
+  #[test]
+  fn redraw_keeps_minimized_window_minimized() {
+    let native = TestNativeWindow::new().unwrap();
+    native.window().minimize().unwrap();
+    native.process_messages();
+    assert!(native.window().is_minimized().unwrap());
+
+    redraw_minimized(&native);
+    assert!(native.window().is_minimized().unwrap());
+  }
 }
