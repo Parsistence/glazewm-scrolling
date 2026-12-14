@@ -16,6 +16,7 @@ use wm_platform::{NativeWindowWindowsExt, OpacityValue};
 #[cfg(target_os = "windows")]
 use crate::pending_window_moves::PendingWindowMoves;
 use crate::{
+  command_palette::CommandPalette,
   commands::{
     container::set_focused_descendant,
     general::platform_sync,
@@ -84,6 +85,9 @@ pub struct WmState {
   /// Animations of scrolling workspaces' strips.
   pub scroll_animations: ScrollAnimations,
 
+  /// Searchable list of commands.
+  pub command_palette: CommandPalette,
+
   /// Whether the initial state has been populated.
   has_initialized: bool,
 
@@ -115,6 +119,7 @@ impl WmState {
       is_focus_synced: false,
       window_previews: WindowPreviews::default(),
       scroll_animations: ScrollAnimations::default(),
+      command_palette: CommandPalette::default(),
       has_initialized: false,
       event_tx,
       exit_tx,

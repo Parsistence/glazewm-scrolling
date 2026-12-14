@@ -1,4 +1,4 @@
-use std::{iter, path::PathBuf};
+use std::{iter, path::PathBuf, str::FromStr};
 
 use clap::{error::KindFormatter, Args, Parser, ValueEnum};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -304,6 +304,9 @@ pub enum InvokeCommand {
     name: String,
   },
   WmExit,
+  /// Opens a searchable list of commands and their keybindings
+  /// (Windows-only). Ends any active binding mode.
+  WmOpenCommandPalette,
   WmRedraw,
   WmReloadConfig,
   WmTogglePause,
@@ -314,16 +317,27 @@ impl<'de> Deserialize<'de> for InvokeCommand {
   where
     D: Deserializer<'de>,
   {
+    String::deserialize(deserializer)?
+      .parse()
+      .map_err(serde::de::Error::custom)
+  }
+}
+
+impl FromStr for InvokeCommand {
+  type Err = anyhow::Error;
+
+  /// Parses a command as written in the user config (e.g. `focus
+  /// --direction left`).
+  fn from_str(unparsed: &str) -> anyhow::Result<Self> {
     // Clap expects an array of string slices where the first argument is
-    // the binary name/path. When deserializing commands from the user
-    // config, we therefore have to prepend an additional empty argument.
-    let unparsed = String::deserialize(deserializer)?;
+    // the binary name/path. We therefore have to prepend an additional
+    // empty argument.
     let unparsed_split = iter::once("").chain(unparsed.split_whitespace());
 
     InvokeCommand::try_parse_from(unparsed_split).map_err(|err| {
       // Format the error message and remove the "error: " prefix.
       let err_msg = err.apply::<KindFormatter>().to_string();
-      serde::de::Error::custom(err_msg.trim_start_matches("error: "))
+      anyhow::anyhow!("{}", err_msg.trim_start_matches("error: "))
     })
   }
 }
@@ -377,7 +391,7 @@ pub struct InvokeAdjustBordersCommand {
   pub left: Option<LengthValue>,
 }
 
-#[derive(Args, Clone, Debug, PartialEq, Serialize)]
+#[derive(Args, Clone, Debug, Default, PartialEq, Serialize)]
 #[group(required = true, multiple = false)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct InvokeFocusCommand {
@@ -422,7 +436,7 @@ pub struct InvokeFocusCommand {
   pub recent_workspace: bool,
 }
 
-#[derive(Args, Clone, Debug, PartialEq, Serialize)]
+#[derive(Args, Clone, Debug, Default, PartialEq, Serialize)]
 #[group(required = true, multiple = false)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct InvokeMoveCommand {

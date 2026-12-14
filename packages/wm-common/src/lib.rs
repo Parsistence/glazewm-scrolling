@@ -4,6 +4,7 @@
 mod active_drag;
 mod app_command;
 mod app_identity;
+mod command_title;
 mod display_state;
 mod dtos;
 mod hide_corner;

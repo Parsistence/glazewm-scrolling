@@ -224,6 +224,11 @@ binding_modes:
 # - macOS: `win` is the Cmd key, so these override app shortcuts such as
 #   Cmd+C. Use another modifier (e.g. `alt`) instead.
 keybindings:
+  # Open the command palette: search all commands, see their keybindings,
+  # and run them. (Windows-only)
+  - commands: ['wm-open-command-palette']
+    bindings: ['win+oem_question']
+
   # Shift focus in a given direction.
   - commands: ['focus --direction left']
     bindings: ['win+left']

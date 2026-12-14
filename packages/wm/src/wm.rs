@@ -11,8 +11,8 @@ use wm_common::{
 #[cfg(target_os = "windows")]
 use wm_platform::NativeWindowWindowsExt;
 use wm_platform::{
-  Dispatcher, LengthValue, PlatformEvent, RectDelta, SlideEnded,
-  WindowEvent,
+  Dispatcher, LengthValue, PaletteClosed, PlatformEvent, RectDelta,
+  SlideEnded, WindowEvent,
 };
 
 use crate::{
@@ -23,7 +23,8 @@ use crate::{
     },
     general::{
       cycle_focus, disable_binding_mode, enable_binding_mode,
-      platform_sync, reload_config, shell_exec, toggle_pause,
+      open_command_palette, platform_sync, reload_config, shell_exec,
+      toggle_pause,
     },
     monitor::focus_monitor,
     scrolling::{
@@ -193,6 +194,28 @@ impl WindowManager {
     state.scroll_animations.finish(ended);
 
     Ok(())
+  }
+
+  /// Runs the command that was picked in the command palette, if any.
+  pub fn handle_command_palette_closed(
+    &mut self,
+    closed: PaletteClosed,
+    config: &mut UserConfig,
+  ) -> anyhow::Result<()> {
+    let Some(commands) = self.state.command_palette.handle_closed(closed)
+    else {
+      return Ok(());
+    };
+
+    tracing::info!("Running commands from command palette: {commands:?}");
+
+    // The palette still has focus. Give it to whichever container has the
+    // WM's focus after running the commands.
+    self.state.pending_sync.queue_focus_change();
+    let result = self.process_commands(&commands, None, config);
+    self.state.command_palette.hide();
+
+    result.map(|_| ())
   }
 
   pub fn process_commands(
@@ -875,6 +898,9 @@ impl WindowManager {
         enable_binding_mode(name, state, config)
       }
       InvokeCommand::WmExit => state.emit_exit(),
+      InvokeCommand::WmOpenCommandPalette => {
+        open_command_palette(&subject_container, state, config)
+      }
       InvokeCommand::WmRedraw => {
         state
           .pending_sync
