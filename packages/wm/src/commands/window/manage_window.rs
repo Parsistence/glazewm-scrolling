@@ -169,6 +169,7 @@ fn create_window(
 
   let gaps_config = config.value.gaps.clone();
   let window_state = window_state_to_create(
+    &native_window,
     &native_properties,
     &nearest_monitor,
     target_parent.as_ref(),
@@ -270,6 +271,7 @@ fn create_window(
 ///
 /// Note that maximized windows are initialized as tiling.
 fn window_state_to_create(
+  native_window: &NativeWindow,
   native_properties: &NativeWindowProperties,
   nearest_monitor: &Monitor,
   target_parent: Option<&Container>,
@@ -291,7 +293,12 @@ fn window_state_to_create(
   // workspace, it would still not be initialized as fullscreen. The window
   // needs to be within the workspace's outer gaps by at least 1px on each
   // side.
+  //
+  // Windows with a standard frame are only large, not fullscreen. For
+  // example, File Explorer opens new windows at the size of the last
+  // closed one, which can exceed the screen.
   if !native_properties.is_maximized
+    && !has_standard_frame(native_window, native_properties)
     && native_properties
       .frame
       .inset(1)
@@ -318,6 +325,34 @@ fn window_state_to_create(
   }
 
   Ok(WindowState::default_from_config(&config.value))
+}
+
+/// Whether a window has both a title bar and a resize border.
+///
+/// Apps remove these from their window when entering fullscreen.
+///
+/// # Platform-specific
+///
+/// - **macOS**: Always `false`, since windows don't have frame styles.
+fn has_standard_frame(
+  // LINT: `native_window` is only used on Windows.
+  #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
+  native_window: &NativeWindow,
+  // LINT: `native_properties` is only used on Windows.
+  #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
+  native_properties: &NativeWindowProperties,
+) -> bool {
+  #[cfg(target_os = "windows")]
+  {
+    use wm_platform::{NativeWindowWindowsExt, WS_CAPTION};
+
+    native_properties.is_resizable
+      && native_window.has_window_style(WS_CAPTION)
+  }
+  #[cfg(target_os = "macos")]
+  {
+    false
+  }
 }
 
 /// Whether a new window is a dialog (i.e. it's owned by another managed
@@ -390,12 +425,16 @@ fn insertion_target(
 
 #[cfg(all(test, target_os = "windows"))]
 mod tests {
-  use wm_common::WorkspaceLayout;
-  use wm_platform::{NativeWindow, NativeWindowWindowsExt};
+  use wm_common::{WindowState, WorkspaceLayout};
+  use wm_platform::{
+    test_utils::TestNativeWindow, NativeWindow, NativeWindowWindowsExt,
+  };
 
-  use super::is_scrolling_dialog;
+  use super::{is_scrolling_dialog, window_state_to_create};
   use crate::{
     models::{Monitor, NativeWindowProperties, TilingWindow, Workspace},
+    test_utils::mock_bounds,
+    user_config::UserConfig,
     wm_state::WmState,
   };
 
@@ -417,6 +456,44 @@ mod tests {
     NativeWindowProperties::mock()
       .owner_ids(vec![NativeWindow::from_handle(handle).id()])
       .call()
+  }
+
+  /// Gets the initial state for a window that exceeds the monitor.
+  fn state_of_oversized_window(
+    native_window: &NativeWindow,
+  ) -> WindowState {
+    let state = state_with_window(WorkspaceLayout::Scrolling);
+    let properties = NativeWindowProperties::mock()
+      .frame(mock_bounds().inset(-10))
+      .call();
+
+    window_state_to_create(
+      native_window,
+      &properties,
+      &state.monitors()[0],
+      None,
+      &state,
+      &UserConfig::mock(),
+    )
+    .unwrap()
+  }
+
+  #[test]
+  fn oversized_windows_with_standard_frame_are_not_fullscreen() {
+    let native = TestNativeWindow::new().unwrap();
+
+    assert_eq!(
+      state_of_oversized_window(native.window()),
+      WindowState::Tiling
+    );
+  }
+
+  #[test]
+  fn oversized_windows_without_title_bar_are_fullscreen() {
+    assert!(matches!(
+      state_of_oversized_window(&NativeWindow::from_handle(0)),
+      WindowState::Fullscreen(_)
+    ));
   }
 
   #[test]
