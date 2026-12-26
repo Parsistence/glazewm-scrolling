@@ -29,6 +29,7 @@
         columnAtPosition,
         scrollbarSegments,
       } from './scrollbar.js';
+      import { createSelfHealingProvider } from './self-healing-provider.js';
 
       /** Maximum number of columns to scroll per wheel event. */
       const MAX_STEPS_PER_EVENT = 3;
@@ -40,7 +41,6 @@
         glazewm: { type: 'glazewm' },
         cpu: { type: 'cpu' },
         date: { type: 'date', formatting: 'EEE d MMM t' },
-        battery: { type: 'battery' },
         memory: { type: 'memory' },
         weather: { type: 'weather' },
       });
@@ -49,10 +49,15 @@
 
       function App() {
         const [output, setOutput] = useState(providers.outputMap);
+        const [battery, setBattery] = useState(null);
         const [barWidth, setBarWidth] = useState(window.innerWidth);
 
         useEffect(() => {
           providers.onOutput(() => setOutput(providers.outputMap));
+          createSelfHealingProvider(
+            () => zebar.createProvider({ type: 'battery' }),
+            setBattery,
+          );
 
           const onResize = () => setBarWidth(window.innerWidth);
           window.addEventListener('resize', onResize);
@@ -306,14 +311,14 @@
                 </div>
               )}
 
-              {output.battery && (
+              {battery && (
                 <div className="battery">
                   {/* Show icon for whether battery is charging. */}
-                  {output.battery.isCharging && (
+                  {battery.isCharging && (
                     <i className="nf nf-md-power_plug charging-icon"></i>
                   )}
-                  {getBatteryIcon(output.battery)}
-                  {Math.round(output.battery.chargePercent)}%
+                  {getBatteryIcon(battery)}
+                  {Math.round(battery.chargePercent)}%
                 </div>
               )}
 

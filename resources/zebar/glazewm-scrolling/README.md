@@ -22,4 +22,4 @@ Requires GlazeWM Scrolling, which exposes each workspace's `layout` and `scrolli
 
 ## Tests
 
-The scrollbar geometry and wheel handling live in `scrollbar.js` and can be tested with Node: `node --test` in this folder.
+The scrollbar geometry and wheel handling live in `scrollbar.js`, and recovery from battery errors in `self-healing-provider.js`. Both can be tested with Node: `node --test` in this folder.
