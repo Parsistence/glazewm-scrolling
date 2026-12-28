@@ -2,6 +2,8 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+Unmerged work, open problems and how to resume: `HANDOFF.md`.
+
 <fork_purpose>
 
 This repo is a fork of GlazeWM whose goal is adding PaperWM-style scrolling layouts. See `scrolling_design.md` for the design intent. Summary:
