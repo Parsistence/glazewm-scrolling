@@ -59,6 +59,42 @@ test('narrow strips are drawn relative to the viewport', () => {
   assert.equal(segments.isScrollable, false);
 });
 
+test('a centered single column is drawn in the middle', () => {
+  const centered = {
+    width: 1000,
+    scrolling: {
+      scrollOffset: -250,
+      stripWidth: 500,
+      focusedColumnId: 'a',
+      columns: [{ id: 'a', start: 0, width: 500 }],
+    },
+  };
+
+  const segments = scrollbarSegments(centered, 200);
+  assert.equal(segments.columns[0].left, 50);
+  assert.equal(segments.columns[0].width, 100);
+  assert.deepEqual(segments.viewport, { left: 0, width: 200 });
+});
+
+test('the viewport stays on the bar when an end column is centered', () => {
+  const centeredAt = scrollOffset =>
+    scrollbarSegments(
+      {
+        ...workspace,
+        scrolling: { ...workspace.scrolling, scrollOffset },
+      },
+      350,
+    );
+
+  const first = centeredAt(-250);
+  assert.deepEqual(first.viewport, { left: 0, width: 200 });
+  assert.equal(first.columns[0].left, 50);
+
+  const last = centeredAt(750);
+  assert.deepEqual(last.viewport, { left: 150, width: 200 });
+  assert.equal(last.columns[2].left, 200);
+});
+
 test('tiling workspaces have no segments', () => {
   assert.equal(scrollbarSegments({ width: 1000, scrolling: null }, 300), null);
   assert.equal(scrollbarSegments(undefined, 300), null);

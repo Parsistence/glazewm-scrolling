@@ -2,7 +2,8 @@
  * Pure helpers for the workspace scrollbar shown in the top bar.
  *
  * The scrollbar represents a scrolling workspace's whole strip of columns
- * across the width of the bar. It highlights the viewport (the part of the
+ * across the width of the bar, plus any empty space that's on-screen next
+ * to the strip (e.g. around a centered column). It highlights the viewport (the part of the
  * strip that's on-screen) and the focused column, similar to PaperWM.
  *
  * Kept free of DOM and Zebar APIs so it can be unit tested with Node.
@@ -29,21 +30,25 @@ export function scrollbarSegments(workspace, barWidth) {
 
   const viewportWidth = workspace.width;
 
-  // Strips narrower than the viewport are drawn relative to the viewport,
-  // so that a single half-width column takes up half the bar.
-  const total = Math.max(scrolling.stripWidth, viewportWidth, 1);
-  const scale = barWidth / total;
+  const viewportStart = scrolling.scrollOffset;
+
+  // The bar covers both the strip and the viewport. The viewport extends
+  // past the strip if the strip is narrower, or if a column near either end
+  // is centered (the scroll offset is negative when centering the first).
+  const start = Math.min(0, viewportStart);
+  const end = Math.max(scrolling.stripWidth, viewportStart + viewportWidth);
+  const scale = barWidth / Math.max(end - start, 1);
 
   return {
     columns: scrolling.columns.map(column => ({
       id: column.id,
-      left: column.start * scale,
+      left: (column.start - start) * scale,
       width: column.width * scale,
       isFocused: column.id === scrolling.focusedColumnId,
     })),
     viewport: {
-      left: scrolling.scrollOffset * scale,
-      width: Math.min(viewportWidth, total) * scale,
+      left: (viewportStart - start) * scale,
+      width: viewportWidth * scale,
     },
     isScrollable: scrolling.stripWidth > viewportWidth,
   };
