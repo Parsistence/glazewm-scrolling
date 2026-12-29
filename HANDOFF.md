@@ -4,7 +4,9 @@ State of unmerged work, for picking it up in a later session. `IDEAS.md` describ
 
 ## State
 
-The two open bugs from `IDEAS.md` (focus flicker with modal dialogs, dark preview shadows) and three bugs found by reviewing the layout code are fixed, each on its own local branch based on `feat/scrolling-layout`. Nothing is merged, pushed or installed. `feat/scrolling-layout` itself only got documentation changes.
+The two open bugs from `IDEAS.md` (focus flicker with modal dialogs, dark preview shadows) and three bugs found by reviewing the layout code are fixed, each on its own local branch based on `feat/scrolling-layout`. None are merged into `feat/scrolling-layout`, which itself only got documentation changes, and none are pushed.
+
+All five are merged into the local branch `try/five-fixes`, built as 0.1.19 and installed on 2026-12-29 for the user to try. Formatting, clippy and all tests pass on the merged code. The fixes haven't been checked on a live desktop yet. To go back, uninstall 0.1.19 and install `out/glazewm-scrolling-0.1.18-x64.msi`.
 
 | Branch | Commits | What |
 | --- | --- | --- |
@@ -29,7 +31,7 @@ On each branch, `cargo fmt --check`, clippy (as in CI) and all tests pass. The t
 
 ## For the user to check
 
-Build and install a branch as described in `SCROLLING.md` ("Building an installer"). To check several at once, merge them into a temporary branch first.
+The installed 0.1.19 has all five fixes, so checks 1, 2 and 4 need no build. Merge the `idea/*` branches that work into `feat/scrolling-layout` and push, then delete `try/five-fixes`.
 
 1. **Dialog focus** (`idea/focus-modal-dialog`): in Dolphin, open Settings, then a controller's Configure window. Open and close a browser window on the same workspace. The Configure window should get focus without a flicker, and the log should have one "Focus target is disabled, focusing its dialog." line instead of several "Setting focus to window" lines. Then move focus away and back with the keyboard; it should land on the dialog directly.
 2. **Shadows** (`idea/preview-shadows`): with three or more columns, scroll back and forth. Shadows shouldn't darken when a slide starts or ends, including at the screen's left and right edges.
