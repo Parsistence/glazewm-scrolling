@@ -844,9 +844,18 @@ fn reposition_window(
   #[cfg(target_os = "windows")] pending_moves: &mut PendingWindowMoves,
   config: &UserConfig,
 ) -> anyhow::Result<()> {
-  let rect = window
-    .to_rect()?
-    .apply_delta(&window.total_border_delta()?, None);
+  #[cfg(target_os = "windows")]
+  let covers_monitor = covers_monitor_exactly(window)?;
+  #[cfg(not(target_os = "windows"))]
+  let covers_monitor = false;
+
+  let rect = if covers_monitor {
+    window.to_rect()?
+  } else {
+    window
+      .to_rect()?
+      .apply_delta(&window.total_border_delta()?, None)
+  };
 
   // Windows outside the viewport are parked within it while cloaked, so
   // that they never end up off-screen (e.g. if the WM crashes).
@@ -995,6 +1004,27 @@ fn reposition_window(
   }
 
   Ok(())
+}
+
+/// Whether a fullscreen window's outer rect is exactly the monitor's rect.
+///
+/// That's where apps move their window when entering fullscreen, possibly
+/// before removing its frame (e.g. WinUI apps like Photos). The window
+/// then still has shadow borders, but must not be enlarged by them: WinUI
+/// exits fullscreen if its window is moved to any other rect.
+#[cfg(target_os = "windows")]
+fn covers_monitor_exactly(
+  window: &WindowContainer,
+) -> anyhow::Result<bool> {
+  let is_fullscreen = matches!(
+    window.state(),
+    WindowState::Fullscreen(fullscreen) if !fullscreen.maximized
+  );
+
+  Ok(
+    is_fullscreen
+      && window.native().frame_with_shadows()? == window.to_rect()?,
+  )
 }
 
 /// Whether an app has made its window fullscreen without the WM having
@@ -1248,22 +1278,38 @@ fn apply_transparency_effect(
 
 #[cfg(all(test, target_os = "windows"))]
 mod tests {
-  use wm_common::{HideCorner, HideMethod, WindowState};
-  use wm_platform::{test_utils::TestNativeWindow, WindowZOrder};
+  use wm_common::{
+    FullscreenStateConfig, HideCorner, HideMethod, WindowState,
+  };
+  use wm_platform::{
+    test_utils::TestNativeWindow, LengthValue, NativeWindowWindowsExt,
+    Rect, RectDelta, WindowZOrder,
+  };
 
   use super::reposition_window;
   use crate::{
     models::{Monitor, NonTilingWindow, Workspace},
     pending_window_moves::PendingWindowMoves,
+    test_utils::mock_bounds,
+    traits::WindowGetters,
     user_config::UserConfig,
   };
 
-  /// Redraws a window with `WindowState::Minimized`.
-  fn redraw_minimized(native: &TestNativeWindow) {
+  /// Redraws a window with the given state and shadow borders.
+  fn redraw(
+    native: &TestNativeWindow,
+    window_state: WindowState,
+    shadow_borders: &RectDelta,
+  ) {
     let window = NonTilingWindow::mock()
-      .state(WindowState::Minimized)
+      .state(window_state)
       .native(native.window().clone())
       .call();
+
+    window.set_border_delta(RectDelta::zero());
+    window.update_native_properties(|properties| {
+      properties.shadow_borders = shadow_borders.clone();
+    });
 
     let workspace = Workspace::mock()
       .non_tiling_windows(vec![window.clone()])
@@ -1287,6 +1333,60 @@ mod tests {
     .unwrap();
 
     native.process_messages();
+  }
+
+  /// Redraws a window with `WindowState::Minimized`.
+  fn redraw_minimized(native: &TestNativeWindow) {
+    redraw(native, WindowState::Minimized, &RectDelta::zero());
+  }
+
+  /// Moves a window to the given outer rect, and redraws it as fullscreen
+  /// with shadow borders of 9px.
+  ///
+  /// Returns the window's resulting outer rect.
+  fn redraw_fullscreen_from(rect: &Rect) -> Rect {
+    let native = TestNativeWindow::new().unwrap();
+    native.window().set_frame(rect).unwrap();
+    native.process_messages();
+    assert_eq!(native.window().frame_with_shadows().unwrap(), *rect);
+
+    redraw(
+      &native,
+      WindowState::Fullscreen(FullscreenStateConfig {
+        maximized: false,
+        shown_on_top: false,
+      }),
+      &RectDelta::new(
+        LengthValue::from_px(9),
+        LengthValue::from_px(0),
+        LengthValue::from_px(9),
+        LengthValue::from_px(9),
+      ),
+    );
+
+    native.window().frame_with_shadows().unwrap()
+  }
+
+  #[test]
+  fn redraw_keeps_rect_of_app_entering_fullscreen() {
+    // The app has moved its window, but hasn't removed its frame yet.
+    let monitor_rect = mock_bounds();
+    assert_eq!(redraw_fullscreen_from(&monitor_rect), monitor_rect);
+  }
+
+  #[test]
+  fn redraw_extends_shadows_of_fullscreen_window_past_monitor() {
+    let monitor_rect = mock_bounds();
+
+    assert_eq!(
+      redraw_fullscreen_from(&Rect::from_xy(100, 100, 600, 400)),
+      Rect::from_ltrb(
+        monitor_rect.left - 9,
+        monitor_rect.top,
+        monitor_rect.right + 9,
+        monitor_rect.bottom + 9,
+      )
+    );
   }
 
   #[test]

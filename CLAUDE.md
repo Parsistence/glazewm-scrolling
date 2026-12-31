@@ -101,6 +101,8 @@ cargo test -p wm <test_name_substr>  # single test
 
 **Async moves vs. app fullscreen (Windows).** The WM's moves are async and move events carry no position (handlers read the current frame), so a WM move can undo an app's own fullscreen before it's seen (e.g. Steam Big Picture opening next to a column). `pending_window_moves.rs` covers: outdated moves (`MoveEcho::Stale`), unhandled fullscreen before a move (`has_unhandled_fullscreen`, move skipped), and fullscreen overridden by a move in flight (`take_overridden_fullscreen`: window lost its frame since the request).
 
+**WinUI fullscreen (Windows).** WinUI apps (e.g. Photos) enter fullscreen by moving their window to the exact monitor rect, and only then remove its frame. They exit fullscreen if the window is moved to any other rect (even 1px), so `reposition_window` doesn't add shadow borders to a fullscreen window already covering the monitor exactly (`covers_monitor_exactly`).
+
 **Minimized windows (Windows).** `WindowState::Minimized` is only set once a window is natively minimized, so `platform_sync` never minimizes windows. A `Minimized` window that isn't natively minimized was just restored and its event is still queued; minimizing it would undo the restore (fullscreen games change the display mode when refocused, which redraws everything before that event: Stardew Valley minimize loop).
 
 **Command palette (Windows).** `wm/src/command_palette.rs` builds the entries (config keybindings + `COMMON_COMMANDS`) and searches them; titles come from `InvokeCommand::title` (`wm-common/src/command_title.rs`). The window is `wm_platform::CommandPalette`, on the event loop thread.
