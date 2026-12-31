@@ -6,7 +6,7 @@ State of unmerged work, for picking it up in a later session. `IDEAS.md` describ
 
 The two open bugs from `IDEAS.md` (focus flicker with modal dialogs, dark preview shadows) and three bugs found by reviewing the layout code are fixed, each on its own local branch based on `feat/scrolling-layout`. None are merged into `feat/scrolling-layout`, which itself only got documentation changes, and none are pushed.
 
-All five are merged into the local branch `try/five-fixes`, built as 0.1.19 and installed on 2026-12-29 for the user to try. Formatting, clippy and all tests pass on the merged code. The fixes haven't been checked on a live desktop yet. To go back, uninstall 0.1.19 and install `out/glazewm-scrolling-0.1.18-x64.msi`. 0.1.20 (built 2026-12-30 from the same branch) adds the fix for the focus border missing after closing a window, which is already on `feat/scrolling-layout`.
+All five are merged into the local branch `try/five-fixes`, built as 0.1.19 and installed on 2026-12-29 for the user to try. Formatting, clippy and all tests pass on the merged code. The fixes haven't been checked on a live desktop yet. To go back, uninstall 0.1.19 and install `out/glazewm-scrolling-0.1.18-x64.msi`. 0.1.20 (built 2026-12-30 from the same branch) adds the fix for the focus border missing after closing a window, which is already on `feat/scrolling-layout`. 0.1.21 (built 2026-12-31 from the same branch) adds the fix for Photos and other WinUI apps leaving fullscreen right after F11, also already on `feat/scrolling-layout`.
 
 | Branch | Commits | What |
 | --- | --- | --- |
