@@ -1009,9 +1009,9 @@ fn reposition_window(
 /// Whether a fullscreen window's outer rect is exactly the monitor's rect.
 ///
 /// That's where apps move their window when entering fullscreen, possibly
-/// before removing its frame (e.g. WinUI apps like Photos). The window
-/// then still has shadow borders, but must not be enlarged by them: WinUI
-/// exits fullscreen if its window is moved to any other rect.
+/// before removing its frame (e.g. `WinUI` apps like Photos). The window
+/// then still has shadow borders, but must not be enlarged by them:
+/// `WinUI` exits fullscreen if its window is moved to any other rect.
 #[cfg(target_os = "windows")]
 fn covers_monitor_exactly(
   window: &WindowContainer,
