@@ -41,9 +41,14 @@ pub fn handle_window_focused(
     return Ok(());
   }
 
-  // Ignore the focus event if window is being hidden by the WM.
+  // Ignore the focus event if window is being hidden by the WM. The WM's
+  // focused container is an exception: it's hidden while its strip slides
+  // (e.g. after another window is closed), and still needs its focus
+  // effects.
   if let Some(window) = &found_window {
-    if window.display_state() == DisplayState::Hiding {
+    if window.display_state() == DisplayState::Hiding
+      && focused_container != window.clone().into()
+    {
       return Ok(());
     }
   }
@@ -122,4 +127,62 @@ fn should_override_focus(state: &WmState) -> bool {
     .is_some_and(|time| time.elapsed().as_millis() < 100);
 
   has_recent_unmanage && !state.is_focus_synced
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+  use wm_common::DisplayState;
+  use wm_platform::{NativeWindow, NativeWindowWindowsExt};
+
+  use super::handle_window_focused;
+  use crate::{
+    commands::container::set_focused_descendant,
+    models::{Monitor, TilingWindow, Workspace},
+    traits::WindowGetters,
+    user_config::UserConfig,
+    wm_state::WmState,
+  };
+
+  /// Handles a focus event for a window that's being hidden, where either
+  /// that window or another one has WM focus.
+  ///
+  /// Returns whether an update of the focus effects was queued.
+  fn updates_effects_while_hiding(has_wm_focus: bool) -> bool {
+    let hiding = TilingWindow::mock()
+      .native(NativeWindow::from_handle(1))
+      .call();
+    let other = TilingWindow::mock()
+      .native(NativeWindow::from_handle(2))
+      .call();
+
+    let workspace = Workspace::mock()
+      .tiling_containers(vec![hiding.clone().into(), other.clone().into()])
+      .call();
+    let mut state = WmState::mock(vec![Monitor::mock()
+      .workspaces(vec![workspace])
+      .call()]);
+
+    hiding.set_display_state(DisplayState::Hiding);
+    let focused = if has_wm_focus { &hiding } else { &other };
+    set_focused_descendant(&focused.clone().into(), None);
+
+    handle_window_focused(
+      &hiding.native().clone(),
+      &mut state,
+      &mut UserConfig::mock(),
+    )
+    .unwrap();
+
+    state.pending_sync.needs_focused_effect_update()
+  }
+
+  #[test]
+  fn updates_effects_of_focused_window_hidden_for_slide() {
+    assert!(updates_effects_while_hiding(true));
+  }
+
+  #[test]
+  fn ignores_focus_of_other_window_being_hidden() {
+    assert!(!updates_effects_while_hiding(false));
+  }
 }
