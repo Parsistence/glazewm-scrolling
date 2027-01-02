@@ -1,6 +1,6 @@
 # Handoff
 
-State of unmerged work, for picking it up in a later session. `IDEAS.md` describes all ideas; this file covers the latest session (2026-12-28).
+State of unmerged work, for picking it up in a later session. `IDEAS.md` describes all ideas; this file covers the sessions of 2026-12-28 and 2027-01-02.
 
 ## State
 
@@ -15,23 +15,24 @@ All five are merged into the local branch `try/five-fixes`, built as 0.1.19 and 
 | `idea/fix-column-rounding` | `c0b44c8e` | Column widths round down, so columns summing to 100% never exceed the viewport by 1px. |
 | `idea/fix-column-size-percent` | `76f0a79d` | `size --width N%` accounts for gaps, like the width presets. |
 | `idea/fix-min-size-siblings` | `2a0628c9` | Sizes stay valid when siblings at the minimum size are resized (previously NaN or negative). |
+| `idea/fix-covered-preview-click` | `00dde9a5` | Added 2027-01-02, local only, not in `try/five-fixes` or any installed build. A click only counts for a peek preview if the button is both pressed and released on its overlay, with no window above it. |
 
-On each branch, `cargo fmt --check`, clippy (as in CI) and all tests pass. The tests of the last three were seen failing without the fix. The five branches merge with each other pairwise without conflicts. `idea/center-focused-column` (older) no longer merges cleanly into `feat/scrolling-layout`.
+On each branch, `cargo fmt --check`, clippy (as in CI) and all tests pass. The tests of the last three were seen failing without the fix. The five branches merge with each other pairwise without conflicts, and `idea/fix-covered-preview-click` merges cleanly with each of them and with `try/five-fixes`. `idea/center-focused-column` (older) no longer merges cleanly into `feat/scrolling-layout`.
 
 ## Findings and decisions
 
 - **Focus flicker.** Confirmed from code: the app's handover to its dialog arrives as a focus event that `should_override_focus` reverts for 100 ms after a window is closed. The original log is gone, but later logs show the handover itself: focus set to a window, then taken by another window of the same app 3-15 ms later. Only managed dialogs on the same workspace are considered: focusing unmanaged popups (e.g. tooltips) would be worse than a flicker, and other workspaces would cause an unexpected switch. Apps that disable windows other than the dialog's owner can still bounce once.
 - **Shadows.** Real windows are hidden one by one after the previews appear, and shown one by one before they're removed. Both shadows were visible meanwhile. By the model, that raises the opacity at the middle of a window's side edge from 0.36 to 0.59. Shadows of columns that end up off-screen also reached into the gap at the screen's edge until the slide ended. The model's constants are unchanged, since adjusting them needs measurements.
+- **Clicks on covered previews.** The overlay isn't click-through, so `WindowFromPoint` finds it. Checking only the release isn't enough: a click that closes the covering window can do so before the WM handles the release. So the WM now also listens for left presses. As a side effect, `PressedButtons` finally has the left button, and `focus_follows_cursor` ignores mouse moves during drags (the check existed, but presses were never listened for).
 
 ## Open problems
 
 - Whether the shadow model fits other apps and unfocused windows is not known.
-- Clicks on something covering a peek preview (see `IDEAS.md`).
 - Peek previews next to another monitor have no shadow, so a slide ending in one still loses it at the end.
 
 ## For the user to check
 
-The installed 0.1.19 has all five fixes, so checks 1, 2 and 4 need no build. Merge the `idea/*` branches that work into `feat/scrolling-layout` and push, then delete `try/five-fixes`.
+The installed 0.1.19 has all five fixes, so checks 1, 2 and 4 need no build. Check 5 needs a build of its branch. Merge the `idea/*` branches that work into `feat/scrolling-layout` and push, then delete `try/five-fixes`.
 
 1. **Dialog focus** (`idea/focus-modal-dialog`): in Dolphin, open Settings, then a controller's Configure window. Open and close a browser window on the same workspace. The Configure window should get focus without a flicker, and the log should have one "Focus target is disabled, focusing its dialog." line instead of several "Setting focus to window" lines. Then move focus away and back with the keyboard; it should land on the dialog directly.
 2. **Shadows** (`idea/preview-shadows`): with three or more columns, scroll back and forth. Shadows shouldn't darken when a slide starts or ends, including at the screen's left and right edges.
@@ -50,6 +51,11 @@ The installed 0.1.19 has all five fixes, so checks 1, 2 and 4 need no build. Mer
 
    Factors near 1.00 mean that the model fits. If focused and unfocused windows differ, the model needs separate constants for each.
 4. **Column widths** (`idea/fix-column-size-percent`): `glazewm-scrolling command size --width 50%` on two neighbouring columns; both should fit on screen.
+5. **Clicks on peek previews** (`idea/fix-covered-preview-click`), with `peek_mode: 'preview'` and a column peeking at a screen edge:
+   1. Click the peeking part: its column should scroll into view, as before.
+   2. Put a floating window over the peeking part and click the floating window there: focus should stay on it.
+   3. Select text in a window and release the button over the peeking part: nothing should scroll.
+   4. With `focus_follows_cursor: true`, drag a text selection out over another window: focus should stay. After releasing, it should follow the cursor again.
 
 ## How to resume
 
